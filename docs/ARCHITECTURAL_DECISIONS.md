@@ -150,6 +150,20 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** aplica a leitura mais restritiva entre dois textos do proprietário, coerente com ADR-0001 e ADR-0002, que ele mesmo aprovou.
 - **Consequências:** ATC-012 é verificado com a regra "toda SID citada existe no banco extraído".
 
+## ADR-0016 — Voz: Whisper local em CPU, Piper como processo separado, destinatário por botão de PTT
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — escolha final de modelo e voz depende de teste A/B com frases ATC sintéticas e do simulador em execução
+- **Contexto:** o master prompt pede STT/TTS locais ou em nuvem, vozes por estação, efeitos VHF e seleção confiável entre ATC e PM (seções 9 e 10). Fonte: R06.
+- **Alternativas:** STT por whisper.cpp/Whisper.net, faster-whisper (Python), sherpa-onnx (Parakeet) ou nuvem; TTS por Piper, Kokoro, XTTS-v2, nuvem ou voz do Windows; destinatário por dois botões de PTT, palavra de ativação ou classificação por conteúdo.
+- **Decisão:**
+  1. STT padrão: whisper.cpp via Whisper.net (MIT), modelo multilingual *small* quantizado **em CPU**, porque o simulador ocupa a GPU; GPU opcional; nuvem opcional atrás de `ISttEngine`. Dicas de vocabulário (pistas, taxiways, estações, callsign) vêm só do banco do simulador (ADR-0001).
+  2. TTS padrão: Piper (motor GPL-3.0) executado como **processo separado**, instalado pelo usuário, sem embutir nem redistribuir o motor ou as vozes no repositório; vozes com licença verificada uma a uma (pt-BR: as de cadeia CC0). Kokoro (Apache-2.0) como segunda opção local; voz do Windows como contingência; nuvem opcional atrás de `ITtsEngine`. XTTS-v2 e Chatterbox fora do núcleo.
+  3. Destinatário decidido por **dois botões de PTT** (rádio e interfone); a IA nunca decide sozinha. A classificação por conteúdo só pede confirmação quando o texto não combina com o botão.
+  4. PTT por Raw Input (`RIDEV_INPUTSINK`), em janela própria (ADR-0014). Áudio por NAudio sobre WASAPI.
+  5. Efeitos VHF em cadeia própria (passa-faixa ~300–3000 Hz, compressão, saturação, ruído, squelch), com intensidade configurável; parâmetros iniciais de R06, a ajustar por audição.
+- **Justificativa:** tudo funciona offline e em CPU; o botão físico elimina a ambiguidade ATC × PM, que o master prompt quer evitar; o processo separado isola o motor GPL do código do projeto, cuja licença ainda não foi definida.
+- **Consequências:** latência ponta a ponta só pode ser fixada depois de medida (Q-07); a qualidade de STT em fraseologia pt-BR é desconhecida (nenhum modelo de ATC em português encontrado). Fixtures de áudio do repositório são TTS sintético com vozes CC0, nunca gravações reais. A licença do Piper entra na análise de licença do proprietário (R-06).
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
@@ -157,12 +171,10 @@ Preferências citadas no master prompt são hipóteses a investigar, não decis�
 | Tema | Hipótese citada no master prompt | Onde será decidido |
 |---|---|---|
 | Banco de dados local | SQLite ou outra | Fase 0 — frente dados e persistência |
-| STT | Whisper, faster-whisper ou alternativas | Fase 0 — frente áudio |
-| TTS e efeitos de rádio | Piper, XTTS ou alternativas; cadeia DSP | Fase 0 — frente áudio |
 | Fonte de tráfego externo e mecanismo de injeção | OpenSky, ADS-B Exchange, adsb.fi, FR24; funções AI do SimConnect | Fase 0 — frente tráfego |
 | Navdata de terceiros instalado como pacote do simulador (Q-13) | R02 sugere aceitar com rótulo `TERCEIROS_NO_SIMULADOR` | Proprietário |
 | Risco do EULA do SDK, cláusula 1.7 (R-09) | — | Proprietário |
 
-Decididos ou propostos desde a pesquisa: linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
+Decididos ou propostos desde a pesquisa: STT, TTS e efeitos de rádio (ADR-0016), linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
 | Licença do projeto | — | Proprietário (ver `LICENSE-STATUS.md`) |
 | Sequência final das fases 1–9 | Sequência de referência do master prompt, seção 19.4 | Fase 0 — roadmap |
