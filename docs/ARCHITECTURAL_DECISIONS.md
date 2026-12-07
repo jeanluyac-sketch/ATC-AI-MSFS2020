@@ -132,14 +132,21 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** Arrival fixo obrigaria a inventar frequências onde elas não existem.
 - **Consequências:** heurística sobre `NAME` em vários idiomas, com resultado "desconhecido" quando não houver certeza.
 
+## ADR-0014 — Plataforma: C# em .NET 10 LTS, x64, WPF; cliente SimConnect escolhido por teste
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — **validar no simulador** (teste de viabilidade no início da Fase 1)
+- **Contexto:** o master prompt sugere C#/.NET e WPF/WinUI 3 (seções 3.1 e 14). Fontes: R08 (segunda passada) e R01-Q01. .NET 10 é o LTS atual (suporte até 14-nov-2028); .NET 8 e 9 saíram de suporte em 10-nov-2026. A DLL gerenciada oficial do SimConnect só é documentada para .NET Framework 4.7, com handle de janela; o cliente nativo aceita handle de evento; existe o wrapper SimConnect.NET (MIT, beta).
+- **Alternativas:** UI em WPF, WinUI 3, Avalonia, WinForms ou pilha web (Tauri/Electron); cliente SimConnect pela DLL gerenciada oficial, por P/Invoke no cliente nativo ou pelo SimConnect.NET.
+- **Decisão:** C# em .NET 10 LTS, x64, WPF com MVVM e `Microsoft.Extensions.Hosting`, em processo único (ADR-0012). Todo acesso ao simulador fica atrás de `ISimConnectBridge`. O cliente SimConnect é escolhido por um teste de viabilidade no simulador real no início da Fase 1, comparando as três opções em .NET 10; o vencedor vira emenda a este ADR. WinUI 3 é a segunda opção de UI.
+- **Justificativa:** WPF tem o menor atrito com o handle de janela que o SimConnect gerenciado e o Raw Input (PTT) exigem, interop Win32 simples (sempre visível, bandeja) e não depende do ciclo curto de versões do Windows App SDK; o SDK oficial da Anthropic (.NET Standard 2.0) e `IChatClient` servem a ADR-0008 (compatibilidade com .NET 10 a confirmar por compilação).
+- **Consequências:** a aplicação mantém uma janela (mesmo oculta) para mensagens do SimConnect e Raw Input. Se o MSFS rodar como administrador, o app precisa de privilégio compatível, senão o UIPI bloqueia a leitura de teclas (R08). Nenhuma decisão da UI depende da escolha do cliente SimConnect.
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
 
 | Tema | Hipótese citada no master prompt | Onde será decidido |
 |---|---|---|
-| Linguagem e runtime | C#/.NET, aplicação out-of-process | Fase 0 — frente SimConnect / UI |
-| Framework de interface | WPF, WinUI 3 ou outra | Fase 0 — frente Windows/UI |
 | Banco de dados local | SQLite ou outra | Fase 0 — frente dados e persistência |
 | STT | Whisper, faster-whisper ou alternativas | Fase 0 — frente áudio |
 | TTS e efeitos de rádio | Piper, XTTS ou alternativas; cadeia DSP | Fase 0 — frente áudio |
@@ -147,6 +154,6 @@ Preferências citadas no master prompt são hipóteses a investigar, não decis�
 | Navdata de terceiros instalado como pacote do simulador (Q-13) | R02 sugere aceitar com rótulo `TERCEIROS_NO_SIMULADOR` | Proprietário |
 | Risco do EULA do SDK, cláusula 1.7 (R-09) | — | Proprietário |
 
-Decididos ou propostos desde a pesquisa: extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
+Decididos ou propostos desde a pesquisa: linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
 | Licença do projeto | — | Proprietário (ver `LICENSE-STATUS.md`) |
 | Sequência final das fases 1–9 | Sequência de referência do master prompt, seção 19.4 | Fase 0 — roadmap |
