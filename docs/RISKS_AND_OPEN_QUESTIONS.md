@@ -34,6 +34,7 @@ Itens não verificados estão marcados como tal; nada aqui deve ser lido como fa
 | Q-11 | Qual framework de UI combina melhor com SimConnect gerenciado, atalhos globais/PTT e janela sempre visível? | Windows/UI |
 | Q-12 | Quanta documentação do SDK vale só para o MSFS 2024? Toda referência deve ter a versão conferida. | Todas |
 | Q-13 | Navdata de terceiros instalado como pacote do simulador (ex.: Navigraph) conta como "dado do simulador"? É conteúdo que o MSFS de fato carrega, mas é dado real de AIRAC. Proposta da R02: aceitar com rótulo `TERCEIROS_NO_SIMULADOR`. | Proprietário (ADR) |
+| Q-15 | Grafo de táxi (R03): sinal e eixos de `BIAS_X`/`BIAS_Z`; se `START`/`END` de `TAXI_PATH` indexam um espaço único de pontos e estacionamentos ou arrays separados (no 2024 o `END` de caminhos `PARKING` aponta para estacionamento); semântica de `ORIENTATION` e de `WIDTH`/`WEIGHT` iguais a zero. Bloqueia o desenho final do grafo. | Teste no simulador real (Fase 1, junto do teste de viabilidade do ADR-0014) |
 | Q-14 | `RequestFacilitiesList` devolve hoje a lista mundial completa (~40.000 aeroportos) ou ainda o bug de ~1.243 repetidos (relatos até mai/2023)? `RequestFacilityData` responde para aeroportos fora da área carregada? Os dados refletem o addon ativo, inclusive protegido? | Teste no simulador real (Fase 1/2) |
 
 ## C. Dependências externas
