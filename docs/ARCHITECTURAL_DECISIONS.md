@@ -2,7 +2,13 @@
 
 Estados: **proposta** / **aprovada** / **rejeitada**. Decisões ainda não analisadas ficam na lista de pendências ao final; não invente decisões.
 
-As decisões abaixo marcadas como aprovadas foram impostas pelo proprietário nos documentos em `prompts/` — não são conclusões de análise técnica desta etapa.
+ADR-0001 a ADR-0006 foram impostas pelo proprietário nos documentos em `prompts/` — não são conclusões de análise técnica.
+
+A partir do ADR-0007, as decisões vêm da pesquisa da Fase 0 (`docs/research/`) e usam dois estados adicionais:
+- **aprovada (arquiteto-chefe, Fase 0):** decisão técnica dentro da autoridade delegada ao arquiteto-chefe pelo master prompt (seção 22). O proprietário pode revogá-la ao revisar o Pull Request.
+- **proposta — decisão do proprietário:** muda uma preferência declarada do proprietário, envolve custo, licença/termos ou a interpretação do ADR-0001. Não vale até o proprietário aceitar.
+
+Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou 2; se o teste a contradisser, o ADR volta a "proposta".
 
 ## ADR-0001 — Dados do MSFS 2020 como única fonte de verdade operacional
 
@@ -59,6 +65,73 @@ As decisões abaixo marcadas como aprovadas foram impostas pelo proprietário no
 - **Justificativa:** menor implementação completa e correta.
 - **Consequências:** verificação da skill em cada ambiente; em conflito com requisito explícito, o requisito prevalece.
 
+## ADR-0007 — Extração: SimConnect Facilities como fonte; arquivos só para metadados; sem decodificar BGL
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — **validar no simulador** (Q-14)
+- **Contexto:** o banco operacional precisa refletir o cenário efetivamente ativo (ADR-0001). Fontes: R02 (Q05, Q06), R01 (Q07).
+- **Alternativas:** (A) enumeração por SimConnect Facilities com o simulador aberto; (B) leitura dos arquivos BGL dos pacotes; (C) híbrida: A como verdade, arquivos só para metadados.
+- **Decisão:** (C). Os dados operacionais vêm de `SimConnect_RequestFacilitiesList`/`RequestFacilityData`. Dos arquivos, só se leem metadados de texto (`UserCfg.opt` para localizar a instalação, `Content.xml`, `manifest.json`, `layout.json`) para inventário, proveniência inferida e detecção de banco desatualizado. BGL não é decodificado; nada é gravado na instalação do simulador.
+- **Justificativa:** só A reflete por construção a precedência que o simulador aplicou e enxerga addons protegidos; B não tem documentação oficial, quebra a cada Sim Update, é cega a `BGL.fsarchive` e tem legalidade indeterminada (R-10).
+- **Consequências:** a extração exige o simulador aberto (inventário "frio" sem ele, extração "quente" com ele). O SimConnect não informa o pacote de origem: proveniência inferida com nível de confiança e confirmação do usuário quando ambígua (R02-Q07/Q10). Campos que a API não expõe ficam marcados como indisponíveis. Riscos abertos: lista mundial truncada (relatos até 2023) e resposta fora da área carregada — se o teste confirmar o bug, a lista de ICAOs precisa de outra origem **dentro do simulador**.
+
+## ADR-0008 — Acesso à IA: Claude API com chave própria como principal; assinatura Pro só como adaptador experimental
+
+- **Estado:** **proposta — decisão do proprietário** (contraria a primeira preferência declarada no master prompt, seção 8, e envolve custo)
+- **Contexto:** o proprietário quer usar a assinatura Claude Pro "desde que exista uma forma tecnicamente funcional e permitida". Fonte: R05. Frases decisivas conferidas pelo arquiteto-chefe em 2026-12-07: `code.claude.com/docs/en/legal-and-compliance` diz que o OAuth da assinatura "is designed to support ordinary use of Claude Code and other native Anthropic applications" e que quem constrói produtos ou serviços, inclusive com o Agent SDK, "should use API key authentication"; os Consumer Terms (vigência 8-out-2025, item 7 da seção 3) proíbem acesso "through automated or non-human means, whether through a bot, script, or otherwise", exceto por chave de API ou permissão explícita.
+- **Alternativas:** (A) assinatura Pro via `claude -p`; (B) Agent SDK com login da assinatura; (C) Claude API com chave própria; (D) créditos de API dos planos Max/Ultra; (E/F) CLIs de outras assinaturas; (G) outras APIs; (H) modelo local; (I) contingência determinística.
+- **Decisão proposta:** principal = (C), modelo pequeno (Haiku 5.5) por padrão e maior (Sonnet 5.5) sob demanda, com teto de gasto obrigatório; fallback = (H) por servidor local compatível com OpenAI; (I) sempre presente. (A) fica como adaptador **experimental, desligado por padrão**, e só deve ser habilitado depois de confirmação por escrito da Anthropic para este caso de uso.
+- **Justificativa:** a permissão para (A)/(B) não está escrita e há texto contrário; o master prompt manda não contornar e apresentar a alternativa mais próxima. (C) tem permissão clara, SDK oficial em C#, saída estruturada por decodificação restrita, e custo estimado de US$ 0,04–0,11 por voo (premissas em R05-Q13, não medidas).
+- **Consequências:** o app funciona sem nenhum provedor (contingência). A camada AI Provider Manager usa `IChatClient` (`Microsoft.Extensions.AI`) e expõe um slot para a assinatura "quando permitida" (master prompt, 8.5). Chaves só no Windows Credential Manager/DPAPI, nunca no repositório. Latência precisa ser medida (Q-07) antes de fixar modelos. Depende também do R-09.
+
+## ADR-0009 — Transmissão ATC: a IA escolhe e formula dentro do que o motor permite; validador obrigatório; gabaritos como referência e contingência
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07)
+- **Contexto:** R04 recomendou texto gerado por gabaritos, com a IA só interpretando; R05 recomendou a IA formulando o texto, com validação e gabarito de reserva. O ADR-0003 (do proprietário) diz que a IA "redige a fraseologia". Os dois relatórios propuseram contratos JSON diferentes.
+- **Alternativas:** (a) só gabaritos; (b) só IA, com validação; (c) IA formula a partir de ação e valores fornecidos pelo motor, com validação e gabarito.
+- **Decisão:** (c), resolvendo a contradição assim:
+  1. O ATC Engine calcula as ações permitidas e **todos** os valores críticos (frequência, pista, altitude/nível, rumo, velocidade, squawk, vias de táxi, procedimento, limite de autorização) e renderiza, para cada ação, o texto de gabarito do perfil regional.
+  2. A IA interpreta a transmissão do piloto, escolhe uma ação do conjunto fechado (`enum` montado pelo motor) e redige a transmissão, recebendo o texto de gabarito como referência.
+  3. O Transmission Validator reextrai do texto todos os itens críticos e os compara aos valores do motor; rejeita metatexto, markdown e idioma errado. Falhou uma vez: nova tentativa com o motivo. Falhou de novo, ou IA indisponível: transmite o gabarito.
+  4. Contrato único de resposta, em camelCase, com base no de R04 (seção 4) e o campo `confidence` de R05: `schemaVersion`, `stateVersion`, `controllerId`, `stationRole`, `radioFrequencyHz`, `recipientCallsign`, `responseType`, `actions[]`, `slots`, `requiresReadback[]`, `transmissionText`, `language`, `profile`, `confidence`. `nextOperationalState` **não** vem da IA: o motor o calcula a partir da ação. Só `transmissionText` vai para TTS e transcrição.
+- **Justificativa:** respeita o ADR-0003 (a IA formula) sem dar à IA nenhum valor crítico; o validador torna a alucinação de valores detectável por regra; a contingência reaproveita os mesmos gabaritos.
+- **Consequências:** o vocabulário de módulos ganha `Phraseology Renderer` (gabaritos por perfil) e `Transmission Validator` (proposta R04). O cotejamento do piloto é verificado pelo motor, não pela IA.
+
+## ADR-0010 — Center e setores sem dados de espaço aéreo no SimConnect
+
+- **Estado:** itens 1–3 aprovados (arquiteto-chefe, Fase 0, 2026-12-07); item 4 **proposta — decisão do proprietário**
+- **Contexto:** no MSFS 2020, frequências CENTER existem só como filhas de aeroportos; `COM ACTIVE FREQ TYPE` não tem valor para Center; o SimConnect não expõe fronteiras nem setores; o simulador as tem no framework JavaScript interno (`BoundaryFacility`). Fontes: R04-Q01/Q02, R01-Q08.
+- **Alternativas:** (a) Center só onde houver frequência CENTER nos dados; (b) "Center lógico" sem frequência; (c) fronteiras do simulador via ponte JS/WASM; (d) frequências de Center declaradas pelo usuário.
+- **Decisão:** 1. Center só com frequência CENTER presente nos dados extraídos; fora disso, o app declara "sem serviço de rota" (o piloto mantém a última autorização) e registra. 2. Até existir a ponte, jurisdição e handoffs usam **zonas geométricas definidas pelo aplicativo** (distância, altitude, fase), sempre rotuladas na UI e nos logs como "regra do aplicativo", nunca como dado do simulador. 3. A ponte JS/WASM para `BoundaryFacility` é avaliada como melhoria experimental, não bloqueia nenhuma fase. 4. (d) só se o proprietário aceitar, com isolamento equivalente ao do ADR-0002.
+- **Justificativa:** fidelidade ao ADR-0001 sem travar o fluxo de voo.
+- **Consequências:** trechos em rota podem ficar sem controlador; o PM e a UI precisam explicar o silêncio. Requisito derivado: no máximo um controlador ativo por aeronave; silêncio quando a estação não for resolvida (R04).
+
+## ADR-0011 — "Dado de cenário" × "regra operacional do aplicativo"
+
+- **Estado:** **proposta — decisão do proprietário** (toca a interpretação do ADR-0001)
+- **Contexto:** o simulador não fornece altitude/nível de transição (campos só na documentação 2024), mínimos de separação nem códigos SSR reservados, mas a fraseologia precisa deles. Fontes: R04 (D4), R01-Q07.
+- **Alternativas:** (a) sempre indisponível; (b) perfis regionais do aplicativo, explícitos e editáveis, rotulados como regra do aplicativo.
+- **Decisão proposta:** (b). Separar no modelo de dados e na UI duas categorias: **dado de cenário** (sempre do simulador; ADR-0001 integral) e **regra operacional** (parâmetro de perfil regional do aplicativo, com valor inicial documentado e editável, nunca gravado no banco operacional do simulador). Perfis iniciais: ICAO-EN, FAA-EN e DECEA-PT; o prefixo ICAO do aeroporto só **sugere** o perfil.
+- **Justificativa:** sem isso a fraseologia fica incompleta; com rótulo e separação, não se apresenta regra como dado do cenário.
+- **Consequências:** os valores iniciais dos perfis são regras de regulamentação do mundo real; o proprietário decide se isso é aceitável sob o ADR-0001.
+
+## ADR-0012 — Núcleo orientado a eventos, em processo único, com estado de voo de escritor único
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07)
+- **Contexto:** o master prompt pede estudar arquitetura orientada a eventos (seção 13) e módulos sem dependências circulares (seção 18). Fontes: R04 (D5), R05-Q16, R08-Q05.
+- **Alternativas:** chamadas diretas entre módulos; barramento em processo + estado versionado; broker externo/microsserviços.
+- **Decisão:** um processo Windows; barramento de eventos tipado em processo; um **Flight State** versionado cujo único escritor é o Flight Session Manager/ATC Engine; os demais módulos publicam eventos e leem instantâneos imutáveis. Os agentes de IA não conversam entre si: comunicam-se por eventos e pelo estado compartilhado. Chamadas à IA são sem estado por turno, com o contexto montado a partir do Flight State.
+- **Justificativa:** testabilidade por gravação e reprodução de eventos, sem a complexidade de serviços distribuídos, para um aplicativo pessoal em um computador.
+- **Consequências:** toda decisão carrega a `stateVersion` usada; respostas calculadas sobre estado vencido são descartadas (`E_STALE_STATE`).
+
+## ADR-0013 — Approach com sub-posições derivadas dos dados, sem controlador Arrival fixo
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07)
+- **Contexto:** o master prompt pede avaliar separar Arrival de Approach (seção 4.1). Fonte: R04 (D2).
+- **Alternativas:** Arrival separado sempre; Approach único; Approach com sub-posições derivadas dos dados.
+- **Decisão:** um controlador Approach, com sub-posições (por exemplo, Arrival, Final) **somente** quando os dados de frequência do simulador as distinguirem (tipo e campo `NAME`).
+- **Justificativa:** Arrival fixo obrigaria a inventar frequências onde elas não existem.
+- **Consequências:** heurística sobre `NAME` em vários idiomas, com resultado "desconhecido" quando não houver certeza.
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
@@ -68,13 +141,12 @@ Preferências citadas no master prompt são hipóteses a investigar, não decis�
 | Linguagem e runtime | C#/.NET, aplicação out-of-process | Fase 0 — frente SimConnect / UI |
 | Framework de interface | WPF, WinUI 3 ou outra | Fase 0 — frente Windows/UI |
 | Banco de dados local | SQLite ou outra | Fase 0 — frente dados e persistência |
-| Método de extração dos dados do simulador | SimConnect Facilities, leitura de pacotes, VFS, combinação | Fase 0 — frente extração |
-| Uso da assinatura Claude Pro como backend de IA | Claude Code CLI headless / Agent SDK, se permitido | Fase 0 — frente IA e provedores |
-| Abstração de provedores de IA | "AI Provider Manager" | Fase 0 — frente IA e provedores |
 | STT | Whisper, faster-whisper ou alternativas | Fase 0 — frente áudio |
 | TTS e efeitos de rádio | Piper, XTTS ou alternativas; cadeia DSP | Fase 0 — frente áudio |
-| Separar Arrival de Approach | A investigar | Fase 0 — frente arquitetura ATC |
 | Fonte de tráfego externo e mecanismo de injeção | OpenSky, ADS-B Exchange, adsb.fi, FR24; funções AI do SimConnect | Fase 0 — frente tráfego |
-| Arquitetura orientada a eventos | A estudar | Fase 0 — arquitetura central |
+| Navdata de terceiros instalado como pacote do simulador (Q-13) | R02 sugere aceitar com rótulo `TERCEIROS_NO_SIMULADOR` | Proprietário |
+| Risco do EULA do SDK, cláusula 1.7 (R-09) | — | Proprietário |
+
+Decididos ou propostos desde a pesquisa: extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
 | Licença do projeto | — | Proprietário (ver `LICENSE-STATUS.md`) |
 | Sequência final das fases 1–9 | Sequência de referência do master prompt, seção 19.4 | Fase 0 — roadmap |
