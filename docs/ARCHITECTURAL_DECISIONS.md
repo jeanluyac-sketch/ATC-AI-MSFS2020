@@ -164,6 +164,15 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** tudo funciona offline e em CPU; o botão físico elimina a ambiguidade ATC × PM, que o master prompt quer evitar; o processo separado isola o motor GPL do código do projeto, cuja licença ainda não foi definida.
 - **Consequências:** latência ponta a ponta só pode ser fixada depois de medida (Q-07); a qualidade de STT em fraseologia pt-BR é desconhecida (nenhum modelo de ATC em português encontrado). Fixtures de áudio do repositório são TTS sintético com vozes CC0, nunca gravações reais. A licença do Piper entra na análise de licença do proprietário (R-06).
 
+## ADR-0017 — Cartas externas: só links na primeira versão, desligado por padrão
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07)
+- **Contexto:** ADR-0002 exige recurso opcional e isolado; faltava definir a forma. Fonte: R11. AISWEB: API com chave pessoal mediante formulário, atribuição obrigatória, armazenamento ambíguo. Navigraph: Charts API concedida só a apps dentro do simulador, sem cache, com assinatura do usuário — indisponível para app externo (não reconferido pelo arquiteto-chefe; irrelevante para esta decisão, que não usa Navigraph). FAA: produtos digitais apontados como domínio público (trecho de busca; páginas deram 403).
+- **Alternativas:** só links externos; visualizador embutido; download com cache.
+- **Decisão:** primeira versão = links para as páginas oficiais por aeroporto, com selo fixo de fonte e natureza externa; recurso desligado por padrão. Visualizador embutido só em fase posterior, FAA primeiro e AISWEB com a chave do próprio usuário, depois de ler os termos integrais. Sem cache.
+- **Justificativa:** menor risco de licença; atende ao uso real (o proprietário consulta cartas em outro dispositivo).
+- **Consequências:** Optional Charts Manager em assembly próprio, recebendo só o código ICAO e sem nenhuma referência ao banco operacional nem ao ATC Engine; teste de arquitetura de dependências garante o isolamento.
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
