@@ -141,6 +141,15 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** WPF tem o menor atrito com o handle de janela que o SimConnect gerenciado e o Raw Input (PTT) exigem, interop Win32 simples (sempre visível, bandeja) e não depende do ciclo curto de versões do Windows App SDK; o SDK oficial da Anthropic (.NET Standard 2.0) e `IChatClient` servem a ADR-0008 (compatibilidade com .NET 10 a confirmar por compilação).
 - **Consequências:** a aplicação mantém uma janela (mesmo oculta) para mensagens do SimConnect e Raw Input. Se o MSFS rodar como administrador, o app precisa de privilégio compatível, senão o UIPI bloqueia a leitura de teclas (R08). Nenhuma decisão da UI depende da escolha do cliente SimConnect.
 
+## ADR-0015 — Procedimentos (SID, STAR, aproximações) só dos dados do simulador
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07); o proprietário pode revogar no PR
+- **Contexto:** a seção 4.1 do master prompt admite SID "selecionada/confirmada por fonte externa opcional nos limites definidos neste documento" (requisito ATC-012); a seção 6.4 diz que cartas externas não substituem procedimentos usados pelo MSFS nem preenchem lacunas. Contradição apontada pela extração de requisitos.
+- **Alternativas:** (a) aceitar procedimento confirmado por carta externa mesmo ausente no simulador; (b) só procedimentos presentes nos dados extraídos do simulador; a carta externa serve apenas para o piloto consultar.
+- **Decisão:** (b). Os "limites definidos neste documento" a que a seção 4.1 remete são os da 6.2 e da 6.4, que proíbem preencher lacunas com dados externos. Uma fonte externa pode, no máximo, ser exibida ao piloto no recurso de cartas (ADR-0002); o ATC nunca autoriza procedimento ausente nos dados do simulador. Se o piloto pedir um procedimento que não existe nos dados, a resposta é "unable" ou um vetor, nunca o procedimento.
+- **Justificativa:** aplica a leitura mais restritiva entre dois textos do proprietário, coerente com ADR-0001 e ADR-0002, que ele mesmo aprovou.
+- **Consequências:** ATC-012 é verificado com a regra "toda SID citada existe no banco extraído".
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
