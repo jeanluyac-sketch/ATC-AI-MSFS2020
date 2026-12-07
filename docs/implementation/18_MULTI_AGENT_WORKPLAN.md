@@ -342,6 +342,37 @@ Cada pacote traz os itens exigidos pela seção 19.3 do master prompt. Os itens 
 4. Os documentos 01–17 são consolidados a partir dos relatórios, com referências cruzadas aos IDs de requisito; a matriz de rastreabilidade é atualizada.
 5. `docs/STATUS.md`, `docs/HANDOFF.md`, `docs/RISKS_AND_OPEN_QUESTIONS.md` e `CHANGELOG.md` são atualizados a cada etapa.
 
+## 6A. Consolidação dos documentos 03–16
+
+Depois da revisão dos relatórios, cada documento técnico é escrito por um agente a partir dos relatórios e ADRs, sem nova pesquisa (salvo lacuna pontual, marcada). Regras comuns:
+
+**Leitura obrigatória:** `CLAUDE.md`; `docs/architecture/02_SYSTEM_ARCHITECTURE.md` (contratos comuns — **não podem ser alterados**); `docs/ARCHITECTURAL_DECISIONS.md`; os relatórios indicados no pacote; as linhas de `docs/REQUIREMENTS_TRACEABILITY.md` cujo campo "Documento(s)" cita o número do documento.
+
+**Estrutura de cada documento:**
+1. Cabeçalho: estado (`v1`), data, fontes (relatórios e ADRs), requisitos cobertos (lista de IDs).
+2. Por módulo do qual o documento é dono (catálogo em 02, seção 2): responsabilidade, entradas, saídas, dependências (só via `Contracts`), interfaces, eventos publicados e consumidos, dados usados, tratamento de falhas — formato da seção 18 do master prompt.
+3. Contratos técnicos (master prompt, 20.2): interfaces, eventos (com o envelope de 02 §4), DTOs, esquemas JSON, códigos de erro (prefixo do domínio, 02 §8), estados, regras de validação; pseudocódigo quando necessário. Sem código de aplicação.
+4. Diagramas Mermaid pedidos no pacote (master prompt, 20.1).
+5. Critérios de aceitação por funcionalidade, citando os IDs de requisito.
+6. Itens a validar no simulador real (fase em que serão validados).
+7. Riscos e incertezas herdados dos relatórios, com a categoria (DOCUMENTADO, POSSÍVEL etc.) preservada.
+8. "Pendências para o arquiteto-chefe": contradições com 02, com ADRs ou com outro documento; propostas de mudança de contrato. **Não** resolver unilateralmente.
+
+**Regras:** não contradizer ADRs aprovadas; ADR "proposta" é tratada como opção, com o documento funcionando nos dois casos; não inventar dados nem números (limiar ausente = "a definir após medição"); preservar a distinção entre fato documentado e proposta; citar o relatório e a seção de origem (`R04 §2 Q03`) em vez de repetir fontes; escrever só os arquivos do pacote; sem git; sem caminhos locais ou dados pessoais.
+
+**Pacotes:**
+
+| Pacote | Documentos | Fontes principais | Modelo |
+|---|---|---|---|
+| C1 | `05_ATC_ENGINE.md`, `06_RADIO_AND_FREQUENCY_ROUTING.md` | R04, R01 (Q04, Q08, Q11), ADR-0009/0010/0011/0013/0015 | Opus 5.5 |
+| C2 | `08_AI_AGENT_ARCHITECTURE.md`, `09_AI_PROVIDER_INTEGRATION.md` | R05, R04 (Q06, Q07, Q10), ADR-0008/0009 | Opus 5.5 |
+| C3 | `03_SIMCONNECT_INTEGRATION.md`, `04_SIMULATOR_DATA_EXTRACTION.md` | R01, R02, R03 (Q01), ADR-0007/0014 | Sonnet 5.5 |
+| C4 | `07_AIRPORT_AND_TAXIWAY_ENGINE.md` | R03, R01 (Q07), ADR-0007 | Sonnet 5.5 |
+| C5 | `10_STT_TTS_AND_AUDIO.md`, `11_OPTIONAL_CHARTS.md`, `14_UI_UX.md` | R06, R11, R08, ADR-0014/0016/0017 | Sonnet 5.5 |
+| C6 | `12_TRAFFIC_SYSTEM.md`, `13_DATABASE_AND_DATA_MODELS.md` | R07, R09, R02 (§4), ADR-0007/0011 | Sonnet 5.5 |
+| C7 | `15_SECURITY_AND_RELIABILITY.md`, `16_TESTING_STRATEGY.md` | R10, R05 (Q17), R08 (Q06), todos os ADRs | Opus 5.5 |
+| — | `17_IMPLEMENTATION_ROADMAP.md`, seção 7 deste documento, revisão cruzada final | todos | arquiteto-chefe |
+
 ## 7. Pacotes de trabalho de implementação (Fases 1–9)
 
 A escrever depois da consolidação da pesquisa, no formato da seção 19.5 do master prompt: prompt mestre do agente líder de cada fase, prompts auxiliares, arquivos a ler, arquivos que pode criar ou modificar, dependências, interfaces que não podem mudar unilateralmente, testes, evidências de conclusão e instruções de revisão.
