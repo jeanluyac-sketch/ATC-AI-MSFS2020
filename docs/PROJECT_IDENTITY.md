@@ -10,7 +10,8 @@ Sem tokens, cookies, senhas, códigos 2FA ou dados de sessão. Campos não verif
 | URL remota (`origin`) | `https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020` | Definida pelo proprietário; repositório responde nessa URL | 2026-11-16 |
 | Proprietário | `jeanluyac-sketch` | API pública | 2026-11-16 |
 | Visibilidade | Pública (`"private": false`) | API pública | 2026-11-16 |
-| Estado na verificação | Vazio: nenhum commit, nenhuma branch (a branch padrão configurada é `main`, mas ainda não existe) | API pública (`/branches` retornou lista vazia) | 2026-11-16 |
+| Estado na primeira verificação | Vazio: nenhum commit, nenhuma branch (a branch padrão configurada é `main`, mas ainda não existia) | API pública (`/branches` retornou lista vazia) | 2026-11-16 |
+| Estado atual da `main` | Um commit do proprietário, `89de267` ("Initial commit", só `README.md` com o título), criado em 2026-11-16 22:44 UTC pela interface do GitHub. Sem issues e sem PRs | `gh api .../commits`, `/git/trees/main`, `/issues`, `/pulls` | 2026-12-07 |
 | Licença | Nenhuma (ver `LICENSE-STATUS.md`) | API pública | 2026-11-16 |
 
 ## Executora (conta que publica)
@@ -19,8 +20,8 @@ Sem tokens, cookies, senhas, códigos 2FA ou dados de sessão. Campos não verif
 |---|---|---|
 | Login GitHub da executora | `Rebeca-Franklin` | `gh api user --jq .login`, em 2026-11-16 |
 | Distinta da conta proprietária | Sim | O login é diferente de `jeanluyac-sketch` |
-| Convite de colaboradora aceito | **Não — não há convite.** | Em 2026-11-16, `gh api user/repository_invitations` retornou lista vazia para essa conta |
-| Permissão no repositório (esperado: Write) | **Somente leitura** (`pull: true`, `push: false`) | `gh api repos/jeanluyac-sketch/ATC-AI-MSFS2020 --jq .permissions`, em 2026-11-16. **Bloqueia a publicação** |
+| Convite de colaboradora aceito | **Não — não há convite.** | `gh api user/repository_invitations` retornou lista vazia em 2026-11-16 e de novo em 2026-12-07 |
+| Permissão no repositório (esperado: Write) | **Somente leitura** (`pull: true`, `push: false`) | `gh api repos/jeanluyac-sketch/ATC-AI-MSFS2020 --jq .permissions`, em 2026-11-16 e de novo em 2026-12-07. **Bloqueia a publicação** |
 | Capacidade real de escrita (criar branch/push) | **PENDENTE** | Nenhum push foi tentado, porque a permissão acima é só de leitura |
 | Método de autenticação | `gh` CLI 2.104.0, OAuth pelo navegador (fluxo de dispositivo), protocolo HTTPS; credencial guardada no cofre do sistema, fora do projeto | `gh auth status`, em 2026-11-16 |
 | Autor dos commits | Nome `Rebeca-Franklin`; e-mail `noreply` do GitHub (`<ID>+<login>@users.noreply.github.com`) | Configuração local do repositório (`git config user.name` / `user.email`) |

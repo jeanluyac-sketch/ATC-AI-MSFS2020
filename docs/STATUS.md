@@ -1,6 +1,6 @@
 # STATUS — painel de estado do projeto
 
-Última atualização: 2026-11-16 (sessão de bootstrap, agente principal Claude Fable 5.2).
+Última atualização: 2026-12-07 (sessão de bootstrap; agente principal Claude Fable 5.2 até 2026-11-16, Claude Opus 5.5 desde 2026-12-07).
 
 ## Fase atual
 
@@ -12,7 +12,8 @@ Preparar estrutura, governança, instruções permanentes e mecanismos de handof
 
 ## Concluído
 
-- Repositório identificado e conferido: existe, é público, pertence a `jeanluyac-sketch` e está vazio (sem commits).
+- Repositório identificado e conferido: existe, é público e pertence a `jeanluyac-sketch`. Estava vazio em 2026-11-16; no mesmo dia o proprietário criou o primeiro commit de `main` (`89de267`, só `README.md`), o que resolveu R-01.
+- Branches locais reaplicadas sobre `89de267` em 2026-12-07; o commit base vazio preparado localmente foi descartado sem nunca ter sido publicado. O `README.md` de uma linha do proprietário é substituído pelo do bootstrap, que mantém o mesmo título.
 - Git 2.56.0, GitHub CLI 2.104.0 e Node.js 26.13.1 instalados no computador da executora (winget).
 - Executora autenticada no `gh` com a própria conta, `Rebeca-Franklin` (OAuth pelo navegador). Identidade verificada: não é a conta do proprietário.
 - Estrutura de diretórios e arquivos de governança e continuidade criados (lista em `docs/HANDOFF.md`).
@@ -30,13 +31,13 @@ Preparar estrutura, governança, instruções permanentes e mecanismos de handof
 
 ## Bloqueios
 
-1. **A conta `Rebeca-Franklin` não tem permissão de escrita** (`permissions.push = false`, verificado com `gh` em 2026-11-16) e não há convite pendente para ela. O proprietário precisa adicioná-la como colaboradora com permissão Write; a executora aceita o convite. Passos em `docs/PROJECT_IDENTITY.md`. Nenhum push foi tentado.
+1. **A conta `Rebeca-Franklin` não tem permissão de escrita** (`permissions.push = false`, verificado com `gh` em 2026-11-16 e de novo em 2026-12-07) e não há convite pendente para ela. O proprietário precisa adicioná-la como colaboradora com permissão Write; a executora aceita o convite. Passos em `docs/PROJECT_IDENTITY.md`. Nenhum push foi tentado.
 
 ## Decisões aprovadas
 
 - ADR-0001 a ADR-0006 (definidas pelo proprietário nos documentos de `prompts/`). Ver `docs/ARCHITECTURAL_DECISIONS.md`.
 - Autorização de 2026-11-16, em nome do proprietário, recebida no chat da sessão da executora:
-  - um único commit inicial em `main` para servir de base ao PR; depois, nenhum push direto em `main`;
+  - um único commit inicial em `main` para servir de base ao PR; depois, nenhum push direto em `main` (exceção não usada: o proprietário criou a `main` antes);
   - merge imediato do PR de bootstrap pela executora;
   - manter os arquivos de `prompts/` como foram gravados;
   - seguir com o repositório público e manter o risco R-07 para avaliação na Fase 0;
@@ -65,14 +66,14 @@ Não há código. Verificações feitas: integridade das cópias dos prompts (pr
 
 ## Branch e commit
 
-- `main` (local): um commit vazio, o commit base autorizado. **Não publicado.**
-- `setup/repository-bootstrap` (local): commits do bootstrap. **Não publicada.**
+- `main`: igual a `origin/main` (`89de267`, commit do proprietário).
+- `setup/repository-bootstrap` (local, sobre `89de267`): commits do bootstrap. **Não publicada.**
 - Pull Request: **nenhum ainda**.
 - Os hashes serão registrados aqui depois do push, conferidos no GitHub.
 
 ## Próxima tarefa recomendada
 
 1. Proprietário concede permissão Write a `Rebeca-Franklin`; a executora aceita o convite; repetir a verificação de `docs/PROJECT_IDENTITY.md`.
-2. Publicar: push do commit base em `main` (única vez), push de `setup/repository-bootstrap`, `gh pr create --base main`, `gh pr merge`. Conferir no GitHub e registrar hashes e link do PR aqui.
+2. Publicar: push de `setup/repository-bootstrap`, `gh pr create --base main`, `gh pr merge` (merge pela executora autorizado só para este PR). Nenhum push direto em `main`. Conferir no GitHub e registrar hashes e link do PR aqui.
 3. Criar as issues das fases 0 a 9.
 4. Fase 0 conforme `docs/00_MASTER_PROJECT.md`, seção 8, com uma branch e um PR por entregável.

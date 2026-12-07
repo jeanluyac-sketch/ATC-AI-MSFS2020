@@ -24,8 +24,8 @@ Escrito para uma sessão ou conta Claude que **não tem acesso** a nenhuma conve
 - Os arquivos do bootstrap foram **commitados localmente, mas no momento em que este texto foi escrito ainda não tinham sido publicados**. Se você está lendo isto no GitHub, a publicação aconteceu depois: confira `docs/STATUS.md` e o histórico de commits para saber o que mudou.
 - Git, GitHub CLI e Node.js foram instalados no computador da executora. Ela está autenticada no `gh` com a própria conta, `Rebeca-Franklin`.
 - **Bloqueio:** essa conta só tem permissão de leitura no repositório (`permissions.push = false`) e não há convite pendente. O proprietário precisa conceder Write (passos em `docs/PROJECT_IDENTITY.md`). Nenhum push foi tentado.
-- O repositório remoto estava vazio (sem commits e sem `main`) em 2026-11-16.
-- O proprietário autorizou, em 2026-11-16, um único commit inicial em `main` como base do PR e o merge imediato do PR de bootstrap pela executora (ADR-0005, "Exceções autorizadas"). Fora isso, nunca push direto em `main`.
+- O repositório remoto estava vazio em 2026-11-16; no mesmo dia o proprietário criou a `main` com um commit só de `README.md` (`89de267`). As branches locais foram reaplicadas sobre esse commit em 2026-12-07.
+- O proprietário autorizou, em 2026-11-16, o merge imediato do PR de bootstrap pela executora (ADR-0005, "Exceções autorizadas"). A outra exceção autorizada (commit inicial em `main`) não foi usada. Nunca push direto em `main`.
 - Fase 0: só existe o documento mestre inicial. Nenhuma pesquisa foi feita; nenhuma decisão técnica foi tomada.
 
 ## Arquivos criados
@@ -71,20 +71,20 @@ Ver `docs/RISKS_AND_OPEN_QUESTIONS.md`. O que bloqueia: R-02 (conta da executora
 ### A. Se os arquivos ainda não estiverem no GitHub
 
 1. Conferir a permissão: `gh api repos/jeanluyac-sketch/ATC-AI-MSFS2020 --jq .permissions`. Se `push` não for `true`, **parar**: o proprietário ainda precisa conceder Write a `Rebeca-Franklin` (`docs/PROJECT_IDENTITY.md`).
-2. Na pasta do projeto (o repositório local já existe, com `main` contendo só o commit base vazio e `setup/repository-bootstrap` com os arquivos):
+2. Na pasta do projeto (o repositório local já existe; `setup/repository-bootstrap` parte do commit `89de267` da `main` remota):
    ```
+   git fetch origin
    git remote -v
-   git log --format="%h %an <%ae> %s" --all
-   git push -u origin main
+   git log --format="%h %an <%ae> %s" origin/main..setup/repository-bootstrap
    git push -u origin setup/repository-bootstrap
    gh pr create --base main --head setup/repository-bootstrap
    gh pr merge --merge
    ```
-   Conferir antes que `origin` é exatamente o repositório oficial e que o autor dos commits usa o e-mail `noreply`. O push em `main` acontece **uma única vez** (exceção autorizada); daí em diante, só branches e Pull Requests.
+   Conferir antes que `origin` é exatamente o repositório oficial, que a `main` remota ainda é `89de267` (se mudou, reaplicar a branch sobre ela) e que o autor dos commits usa o e-mail `noreply`. Nunca push direto em `main`.
 3. Conferir no GitHub que as branches, os commits e o merge aparecem. Atualizar `docs/STATUS.md` com hashes e link do PR (em nova branch + PR).
 4. Criar uma issue por fase (0 a 9), com base na tabela de fases de `docs/00_MASTER_PROJECT.md`.
 
-Se a pasta local não existir mais (sessão nova, outro computador), não há o que recuperar: o repositório remoto continua vazio e o bootstrap precisa ser refeito a partir dos dois prompts.
+Se a pasta local não existir mais (sessão nova, outro computador), não há o que recuperar: o repositório remoto só tem o `README.md` do proprietário e o bootstrap precisa ser refeito a partir dos dois prompts.
 
 ### B. Depois de publicado
 
