@@ -95,6 +95,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
   4. Contrato único de resposta, em camelCase, com base no de R04 (seção 4) e o campo `confidence` de R05: `schemaVersion`, `stateVersion`, `controllerId`, `stationRole`, `radioFrequencyHz`, `recipientCallsign`, `responseType`, `actions[]`, `slots`, `requiresReadback[]`, `transmissionText`, `language`, `profile`, `confidence`. `nextOperationalState` **não** vem da IA: o motor o calcula a partir da ação. Só `transmissionText` vai para TTS e transcrição.
 - **Justificativa:** respeita o ADR-0003 (a IA formula) sem dar à IA nenhum valor crítico; o validador torna a alucinação de valores detectável por regra; a contingência reaproveita os mesmos gabaritos.
 - **Consequências:** o vocabulário de módulos ganha `Phraseology Renderer` (gabaritos por perfil) e `Transmission Validator` (proposta R04). O cotejamento do piloto é verificado pelo motor, não pela IA.
+- **Emenda (2026-12-09, R10 §1 item 2):** o validador nega por padrão. Ele precisa explicar todo token numérico, toda palavra do alfabeto fonético e todo nome próprio do texto com um valor fornecido pelo motor ou com o vocabulário fixo do gabarito; o que sobrar rejeita a transmissão. Verificar só que "os valores esperados aparecem" não detecta alucinação.
 
 ## ADR-0010 — Center e setores sem dados de espaço aéreo no SimConnect
 
@@ -173,17 +174,38 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** menor risco de licença; atende ao uso real (o proprietário consulta cartas em outro dispositivo).
 - **Consequências:** Optional Charts Manager em assembly próprio, recebendo só o código ICAO e sem nenhuma referência ao banco operacional nem ao ATC Engine; teste de arquitetura de dependências garante o isolamento.
 
+## ADR-0018 — Persistência: SQLite por `Microsoft.Data.Sqlite`, quatro arquivos isolados, banco operacional reconstruído e não migrado
+
+- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-09) — volume e tempo de extração a medir no simulador
+- **Contexto:** o master prompt sugere SQLite (seção 15) e exige separar dado do simulador, dado externo e dado do usuário (6.2, 6.5, 15). Fonte: R09.
+- **Alternativas:** SQLite, DuckDB, LiteDB, SpatiaLite; acesso por `Microsoft.Data.Sqlite` (ADO.NET) ou EF Core; banco único ou arquivos separados.
+- **Decisão:** SQLite (versão mínima 3.51.3, verificada na abertura, por causa de bug de corrupção do WAL documentado da 3.7.0 à 3.51.2) via `Microsoft.Data.Sqlite`, SQL escrito à mão, sem EF Core. Quatro arquivos: `sim_ops.db` (só dado do simulador; só o extrator escreve), `ext_optional.db` (tráfego e cartas externos, desativável), `user_data.db` (preferências, configuração de IA e áudio, perfis regionais do ADR-0011, histórico permanente, confirmações de proveniência) e `session_runtime.db` (temporário por voo). Sem chave estrangeira nem `ATTACH` entre arquivos. O banco operacional não tem migração: esquema novo = reextração, gravada em arquivo de preparação e trocada por renomeação atômica depois de validada. Os outros arquivos migram por scripts numerados com `PRAGMA user_version`.
+- **Justificativa:** arquivo único por papel, leitura intensa e um escritor cabem no SQLite; o isolamento físico torna a regra do ADR-0001/0002 verificável por teste.
+- **Consequências:** toda tabela operacional tem o bloco de proveniência e a coluna `gaps` com os estados `PRESENT`, `ABSENT_IN_SIM`, `NOT_EXTRACTABLE`, `INCOMPLETE`, `NOT_YET_EXTRACTED`; `CHECK` impede origem externa no banco operacional. Nenhum desses arquivos vai para o repositório (`.gitignore`). As 3 categorias de armazenamento de `02_SYSTEM_ARCHITECTURE.md` §6 ficam em 4 arquivos (a de usuário e sessão foi dividida).
+
+## ADR-0019 — Tráfego: nativo só como consciência situacional; injeção por NonATC com posição escrita pelo app; adsb.fi como fonte padrão
+
+- **Estado:** itens 1–4 aprovados (arquiteto-chefe, Fase 0, 2026-12-09) — **validar no simulador**; item 5 (opção paga) **proposta — decisão do proprietário**
+- **Contexto:** o master prompt pede dois modos (nativo e personalizado), injeção opcional e proteção contra duplicação (seção 12), só com APIs oficiais. Fonte: R07.
+- **Alternativas:** injeção por `AICreateNonATCAircraft` com posição escrita pelo app, por waypoints, por `AICreateEnrouteATCAircraft` com `.pln`, por `AICreateParkedATCAircraft` ou objeto simulado; fontes adsb.fi, adsb.lol, ADS-B Exchange, OpenSky, Flightradar24, airplanes.live.
+- **Decisão:**
+  1. Tráfego nativo (Modo A) lido por `RequestDataOnSimObjectType` (raio até 200 km) e `ObjectAdded/ObjectRemoved`; é só consciência situacional: o app não remove nem instrui aeronaves que não criou.
+  2. Injeção (Modo B): `AICreateNonATCAircraft` + `AIReleaseControl` + congelamento + escrita periódica de posição (`INITPOSITION`), sempre pelo Action Permission Layer; waypoints como alternativa experimental; aeronaves estacionadas opcionais por `AICreateParkedATCAircraft`. Buffer de interpolação (valor inicial proposto 20–40 s) e teto de objetos configurável (valor inicial proposto 20), ambos a calibrar.
+  3. Fonte padrão: adsb.fi (sem chave, uso pessoal não comercial, atribuição obrigatória); adsb.lol como alternativa; um único adaptador, porque os formatos são compatíveis. OpenSky não é usado (licença não cobre este uso); Flightradar24 e airplanes.live só depois de ler os termos.
+  4. Anti-duplicação por observação (objetos que o app não criou) + escolha explícita do usuário entre nativo, personalizado ou ambos; não há API para ler a configuração de tráfego do simulador.
+  5. ADS-B Exchange Community API (US$ 10/mês, chave do usuário) como opção paga.
+- **Justificativa:** tráfego real é exceção expressa do master prompt; fica como tipo separado (`ExternalTrafficTrack`) com proveniência, sem tocar aeroportos, pistas ou frequências (ADR-0001).
+- **Consequências:** sequenciamento e separação do ATC (doc 05) usam tráfego observado; tráfego multiplayer é tratado como não confiável. O External Traffic Provider não referencia o banco operacional (02 §3 regra 4).
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
 
 | Tema | Hipótese citada no master prompt | Onde será decidido |
 |---|---|---|
-| Banco de dados local | SQLite ou outra | Fase 0 — frente dados e persistência |
-| Fonte de tráfego externo e mecanismo de injeção | OpenSky, ADS-B Exchange, adsb.fi, FR24; funções AI do SimConnect | Fase 0 — frente tráfego |
 | Navdata de terceiros instalado como pacote do simulador (Q-13) | R02 sugere aceitar com rótulo `TERCEIROS_NO_SIMULADOR` | Proprietário |
 | Risco do EULA do SDK, cláusula 1.7 (R-09) | — | Proprietário |
 
-Decididos ou propostos desde a pesquisa: STT, TTS e efeitos de rádio (ADR-0016), linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
+Decididos ou propostos desde a pesquisa: banco de dados local (ADR-0018), tráfego externo e injeção (ADR-0019), STT, TTS e efeitos de rádio (ADR-0016), linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
 | Licença do projeto | — | Proprietário (ver `LICENSE-STATUS.md`) |
 | Sequência final das fases 1–9 | Sequência de referência do master prompt, seção 19.4 | Fase 0 — roadmap |

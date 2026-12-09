@@ -158,11 +158,11 @@ Os campos detalhados de cada seção ficam no documento dono do módulo que a al
 
 ## 6. Armazenamentos
 
-Três armazenamentos fisicamente separados (ADR-0001, ADR-0002; detalhes no doc 13):
+Três categorias de dado em quatro arquivos SQLite fisicamente separados (ADR-0001, ADR-0002, ADR-0018; detalhes no doc 13):
 
-1. **Operacional do simulador** — gerado pelo extrator; somente leitura em tempo de voo; todo registro com proveniência.
-2. **Externo opcional** — tráfego externo e metadados de cartas, rotulados; nunca lido pelo ATC Engine como dado de cenário.
-3. **Usuário e sessão** — configurações, perfis regionais (ADR-0011), histórico de voo, auditoria, erros.
+1. **Operacional do simulador** (`sim_ops.db`) — gerado pelo extrator; somente leitura em tempo de voo; todo registro com proveniência.
+2. **Externo opcional** (`ext_optional.db`) — tráfego externo e metadados de cartas, rotulados; nunca lido pelo ATC Engine como dado de cenário.
+3. **Usuário e sessão** — `user_data.db` (configurações, perfis regionais do ADR-0011, histórico permanente, auditoria) e `session_runtime.db` (temporário por voo).
 
 Nada desses armazenamentos vai para o repositório (`CLAUDE.md`).
 
