@@ -48,8 +48,8 @@ Lista de referência do master prompt (seção 20); pode ser ampliada. Os arquiv
 | Nº | Documento | Conteúdo | Local previsto | Estado |
 |---|---|---|---|---|
 | 00 | `00_MASTER_PROJECT.md` | Visão, escopo, decisões fundamentais, índice | `docs/` | Inicial |
-| 01 | `01_PRODUCT_REQUIREMENTS.md` | Requisitos funcionais e não funcionais | `docs/architecture/` | Não iniciado |
-| 02 | `02_SYSTEM_ARCHITECTURE.md` | Arquitetura e componentes | `docs/architecture/` | Não iniciado |
+| 01 | `01_PRODUCT_REQUIREMENTS.md` | Requisitos funcionais e não funcionais | `docs/architecture/` | v1 (577 requisitos extraídos) |
+| 02 | `02_SYSTEM_ARCHITECTURE.md` | Arquitetura e componentes | `docs/architecture/` | v1 (contratos comuns) |
 | 03 | `03_SIMCONNECT_INTEGRATION.md` | SimVars, eventos, Facilities, funções | `docs/architecture/` | Não iniciado |
 | 04 | `04_SIMULATOR_DATA_EXTRACTION.md` | Inventário, extração e atualização dos dados do simulador | `docs/architecture/` | Não iniciado |
 | 05 | `05_ATC_ENGINE.md` | Controladores e máquinas de estados | `docs/architecture/` | Não iniciado |
@@ -65,11 +65,11 @@ Lista de referência do master prompt (seção 20); pode ser ampliada. Os arquiv
 | 15 | `15_SECURITY_AND_RELIABILITY.md` | Segurança, confiabilidade, anti-alucinação | `docs/architecture/` | Não iniciado |
 | 16 | `16_TESTING_STRATEGY.md` | Estratégia de testes | `docs/testing/` | Não iniciado |
 | 17 | `17_IMPLEMENTATION_ROADMAP.md` | Fases, gates e dependências | `docs/implementation/` | Não iniciado |
-| 18 | `18_MULTI_AGENT_WORKPLAN.md` | Orquestração e prompts de delegação | `docs/implementation/` | Não iniciado |
-| 19 | Decisões arquiteturais | ADRs | `docs/ARCHITECTURAL_DECISIONS.md` | Inicial (6 ADRs do proprietário; demais pendentes) |
+| 18 | `18_MULTI_AGENT_WORKPLAN.md` | Orquestração e prompts de delegação | `docs/implementation/` | Parcial (Fase 0; falta a seção 7) |
+| 19 | Decisões arquiteturais | ADRs | `docs/ARCHITECTURAL_DECISIONS.md` | ADR-0001 a 0019 |
 | 20 | Riscos e questões em aberto | Riscos, incertezas | `docs/RISKS_AND_OPEN_QUESTIONS.md` | Inicial |
-| — | Rastreabilidade | IDs e matriz | `docs/REQUIREMENTS_TRACEABILITY.md` | Esqueleto |
-| — | Relatórios de pesquisa por frente | Fontes, evidências, datas | `docs/research/` | Não iniciado |
+| — | Rastreabilidade | IDs e matriz | `docs/REQUIREMENTS_TRACEABILITY.md` | Matriz preenchida (577 IDs) |
+| — | Relatórios de pesquisa por frente | Fontes, evidências, datas | `docs/research/` | Concluídos (R01–R11) |
 
 Os documentos 19 e 20 da lista do master prompt são os arquivos de governança já existentes em `docs/` (nomes fixados pelo pre-flight); não haverá duplicatas numeradas.
 
