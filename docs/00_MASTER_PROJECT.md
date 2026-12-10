@@ -1,6 +1,6 @@
 # 00 — Documento mestre do projeto
 
-**Estado: inicial.** Contém visão, escopo, princípios e o índice da documentação, todos derivados diretamente de `prompts/MASTER_PROMPT_ATC_MSFS2020_REVISADO.md`. Nenhuma decisão técnica foi tomada ainda; a pesquisa da Fase 0 não começou. Em caso de divergência entre este resumo e o master prompt, vale o master prompt.
+**Estado: v1 (fim da Fase 0, 2026-12-10).** Contém visão, escopo, princípios, o índice da documentação e o mapa de respostas às perguntas da seção 23 do master prompt. A especificação está completa nos documentos 01–20; decisões técnicas em `ARCHITECTURAL_DECISIONS.md` (ADR-0001 a 0019), algumas aguardando o proprietário. Em caso de divergência entre este resumo e o master prompt, vale o master prompt.
 
 ## 1. Visão
 
@@ -40,6 +40,7 @@ O projeto é declaradamente **ambicioso**: não é um chatbot de aviação, e o 
 5. Arquitetura modular, contratos explícitos, sem dependências circulares.
 6. Honestidade técnica: fontes, datas, distinção entre documentado, comprovado, possível, experimental, indisponível e dependente de assinatura; MSFS 2024 ≠ MSFS 2020.
 7. Implementação pragmática (Ponytail `full`) sem redução do produto (ADR-0006).
+8. Uso pessoal do proprietário, só simulação (NFR-001; doc 15 §1.1); sem copiar nada de produtos de referência como SayIntentions.ai e BeyondATC, que servem só de referência funcional (NFR-002; R04 §2 Q11); o produto funciona sem assinatura de nenhum deles (FR-014).
 
 ## 5. Índice da documentação
 
@@ -47,25 +48,25 @@ Lista de referência do master prompt (seção 20); pode ser ampliada. Os arquiv
 
 | Nº | Documento | Conteúdo | Local previsto | Estado |
 |---|---|---|---|---|
-| 00 | `00_MASTER_PROJECT.md` | Visão, escopo, decisões fundamentais, índice | `docs/` | Inicial |
+| 00 | `00_MASTER_PROJECT.md` | Visão, escopo, decisões fundamentais, índice | `docs/` | v1 |
 | 01 | `01_PRODUCT_REQUIREMENTS.md` | Requisitos funcionais e não funcionais | `docs/architecture/` | v1 (577 requisitos extraídos) |
 | 02 | `02_SYSTEM_ARCHITECTURE.md` | Arquitetura e componentes | `docs/architecture/` | v1 (contratos comuns) |
-| 03 | `03_SIMCONNECT_INTEGRATION.md` | SimVars, eventos, Facilities, funções | `docs/architecture/` | Não iniciado |
-| 04 | `04_SIMULATOR_DATA_EXTRACTION.md` | Inventário, extração e atualização dos dados do simulador | `docs/architecture/` | Não iniciado |
-| 05 | `05_ATC_ENGINE.md` | Controladores e máquinas de estados | `docs/architecture/` | Não iniciado |
-| 06 | `06_RADIO_AND_FREQUENCY_ROUTING.md` | Frequências, estações, handoffs | `docs/architecture/` | Não iniciado |
-| 07 | `07_AIRPORT_AND_TAXIWAY_ENGINE.md` | Instalações, grafo e rotas de táxi | `docs/architecture/` | Não iniciado |
-| 08 | `08_AI_AGENT_ARCHITECTURE.md` | ATC AI e PM AI | `docs/architecture/` | Não iniciado |
-| 09 | `09_AI_PROVIDER_INTEGRATION.md` | Assinaturas, APIs, CLI, modelos locais | `docs/architecture/` | Não iniciado |
-| 10 | `10_STT_TTS_AND_AUDIO.md` | Voz e efeitos de rádio | `docs/architecture/` | Não iniciado |
-| 11 | `11_OPTIONAL_CHARTS.md` | Cartas externas opcionais | `docs/architecture/` | Não iniciado |
-| 12 | `12_TRAFFIC_SYSTEM.md` | Tráfego nativo e injeção | `docs/architecture/` | Não iniciado |
-| 13 | `13_DATABASE_AND_DATA_MODELS.md` | Banco, modelos e persistência | `docs/architecture/` | Não iniciado |
-| 14 | `14_UI_UX.md` | Interface | `docs/architecture/` | Não iniciado |
-| 15 | `15_SECURITY_AND_RELIABILITY.md` | Segurança, confiabilidade, anti-alucinação | `docs/architecture/` | Não iniciado |
-| 16 | `16_TESTING_STRATEGY.md` | Estratégia de testes | `docs/testing/` | Não iniciado |
-| 17 | `17_IMPLEMENTATION_ROADMAP.md` | Fases, gates e dependências | `docs/implementation/` | Não iniciado |
-| 18 | `18_MULTI_AGENT_WORKPLAN.md` | Orquestração e prompts de delegação | `docs/implementation/` | Parcial (Fase 0; falta a seção 7) |
+| 03 | `03_SIMCONNECT_INTEGRATION.md` | SimVars, eventos, Facilities, funções | `docs/architecture/` | v1 |
+| 04 | `04_SIMULATOR_DATA_EXTRACTION.md` | Inventário, extração e atualização dos dados do simulador | `docs/architecture/` | v1 |
+| 05 | `05_ATC_ENGINE.md` | Controladores e máquinas de estados | `docs/architecture/` | v1 |
+| 06 | `06_RADIO_AND_FREQUENCY_ROUTING.md` | Frequências, estações, handoffs | `docs/architecture/` | v1 |
+| 07 | `07_AIRPORT_AND_TAXIWAY_ENGINE.md` | Instalações, grafo e rotas de táxi | `docs/architecture/` | v1 |
+| 08 | `08_AI_AGENT_ARCHITECTURE.md` | ATC AI e PM AI | `docs/architecture/` | v1 |
+| 09 | `09_AI_PROVIDER_INTEGRATION.md` | Assinaturas, APIs, CLI, modelos locais | `docs/architecture/` | v1 |
+| 10 | `10_STT_TTS_AND_AUDIO.md` | Voz e efeitos de rádio | `docs/architecture/` | v1 |
+| 11 | `11_OPTIONAL_CHARTS.md` | Cartas externas opcionais | `docs/architecture/` | v1 |
+| 12 | `12_TRAFFIC_SYSTEM.md` | Tráfego nativo e injeção | `docs/architecture/` | v1 |
+| 13 | `13_DATABASE_AND_DATA_MODELS.md` | Banco, modelos e persistência | `docs/architecture/` | v1 |
+| 14 | `14_UI_UX.md` | Interface | `docs/architecture/` | v1 |
+| 15 | `15_SECURITY_AND_RELIABILITY.md` | Segurança, confiabilidade, anti-alucinação | `docs/architecture/` | v1 |
+| 16 | `16_TESTING_STRATEGY.md` | Estratégia de testes | `docs/testing/` | v1 |
+| 17 | `17_IMPLEMENTATION_ROADMAP.md` | Fases, gates e dependências | `docs/implementation/` | v1 |
+| 18 | `18_MULTI_AGENT_WORKPLAN.md` | Orquestração e prompts de delegação | `docs/implementation/` | v1 |
 | 19 | Decisões arquiteturais | ADRs | `docs/ARCHITECTURAL_DECISIONS.md` | ADR-0001 a 0019 |
 | 20 | Riscos e questões em aberto | Riscos, incertezas | `docs/RISKS_AND_OPEN_QUESTIONS.md` | Inicial |
 | — | Rastreabilidade | IDs e matriz | `docs/REQUIREMENTS_TRACEABILITY.md` | Matriz preenchida (577 IDs) |
@@ -105,10 +106,41 @@ Sugeridas pelo master prompt (seção 19.2); a divisão final e os prompts de de
 9. Dados e persistência
 10. Testes e confiabilidade
 
-## 8. Próximos passos da Fase 0
+## 8. Situação da Fase 0 (2026-12-10)
 
-1. Extrair os requisitos do master prompt, um a um, para `REQUIREMENTS_TRACEABILITY.md`.
-2. Fixar premissas e contratos comuns que todas as frentes devem respeitar (ADRs 0001–0004, nomenclatura, formato dos relatórios de pesquisa).
-3. Escrever `18_MULTI_AGENT_WORKPLAN.md` com um prompt de delegação por frente, no formato da seção 19.3 do master prompt.
-4. Executar as frentes de pesquisa (em paralelo quando independentes), com relatórios em `docs/research/`.
-5. Revisar criticamente, resolver contradições, registrar ADRs e consolidar os documentos 01–18.
+Concluída em documentação: requisitos (577 IDs), onze relatórios de pesquisa revisados, ADR-0007 a ADR-0019, documentos 02–18. Pendentes antes da Fase 1: revisão e merge pelo proprietário; decisões do proprietário listadas em `docs/STATUS.md`; publicação (a conta da executora ainda não tem permissão Write). A Fase 1 começa pelo teste de viabilidade no simulador real (`17_IMPLEMENTATION_ROADMAP.md`).
+
+## 9. Respostas às perguntas da seção 23 do master prompt
+
+| # | Pergunta | Onde está a resposta |
+|---|---|---|
+| 1 | Como construir o aplicativo? | 02 (arquitetura), 17 (fases), 18 §7 (pacotes) |
+| 2 | Qual linguagem de programação? | ADR-0014: C# em .NET 10 LTS, x64 |
+| 3 | Qual framework? | ADR-0014: WPF com MVVM e `Microsoft.Extensions.Hosting`; 14 |
+| 4 | Como conectar ao MSFS 2020? | 03; ADR-0014 (cliente escolhido por teste na Fase 1) |
+| 5 | Como ler os dados da aeronave? | 03 §3.5 a §3.9 |
+| 6 | Como identificar frequências e controladores pelos dados do simulador? | 06 §3.3 a §3.5; 05 §4 |
+| 7 | Como extrair os dados dos aeroportos e cenários instalados? | 04; ADR-0007 |
+| 8 | Como manter um banco fiel ao simulador? | 04 §3; 13; ADR-0018 |
+| 9 | Como calcular rotas de táxi só com as taxiways do cenário? | 07 §3.3 a §3.6 |
+| 10 | Como estruturar o ATC? | 05 §3 a §7; ADR-0003, 0004, 0013 |
+| 11 | Como fazer o handoff entre controladores? | 05 §5; 06 §3.6 |
+| 12 | Como implementar fraseologia realista? | 05 §11; ADR-0009; ADR-0011 (proposta) |
+| 13 | Como integrar os dois agentes de IA? | 08 §3.1, §3.8, §3.9 |
+| 14 | Como usar a assinatura Claude Pro, se houver forma oficial e permitida? | 09 §3.1, §3.3; ADR-0008 (proposta: hoje a permissão não está escrita; adaptador experimental desligado) |
+| 15 | Como usar APIs convencionais? | 09 §3.3, §3.4 |
+| 16 | Como usar modelos locais? | 09 §3.7 |
+| 17 | Como implementar STT? | 10 §3.1 a §3.4; ADR-0016 |
+| 18 | Como implementar TTS? | 10 §3.5; ADR-0016 |
+| 19 | Como criar os efeitos de rádio? | 10 §3.6 |
+| 20 | Como oferecer cartas externas como recurso opcional e separado? | 11; ADR-0017 |
+| 21 | Como ler o tráfego do simulador? | 12 §2.1 |
+| 22 | Como injetar tráfego externo? | 12 §3.2 a §3.5; ADR-0019 |
+| 23 | Como construir a interface? | 14 |
+| 24 | Como garantir que a IA não invente instruções ou dados? | 15 §3.3; 08 §3.5; ADR-0009 |
+| 25 | Como testar o programa? | 16 |
+| 26 | Como implementar cada funcionalidade progressivamente? | 17 |
+| 27 | Como dividir o trabalho entre Opus 5.5 e Sonnet 5.5? | 18 §7 |
+| 28 | Quais arquivos e módulos o projeto deve ter? | 02 §2 (catálogo), 16 §9 (pastas de teste), 18 §7.3 |
+| 29 | Quais os critérios objetivos para considerar cada etapa concluída? | 17 (gates), seção 5 de cada documento, 16 §7 |
+| 30 | Como revisar, integrar e manter os resultados dos agentes consistentes? | 18 §6, §6A, §7.4 |

@@ -250,7 +250,17 @@ Formato `DOMÍNIO_NOME` em maiúsculas com sublinhado. Prefixos reservados por d
 - **Configuração:** nada de segredo em arquivo versionado; chaves pelo `ICredentialStore`.
 - **Idioma:** documentação em pt-BR; identificadores em inglês.
 
-## 10. Pendências deste documento
+## 10. Requisitos cobertos por este documento
+
+| ID | Requisito | Onde | Situação |
+|---|---|---|---|
+| FR-001 | Aplicação independente, em paralelo ao simulador | 1 (processo próprio, ADR-0014) | coberto; impacto no simulador medido na Fase 9 (doc 16) |
+| NFR-006, NFR-013 | Sistema de eventos; arquitetura orientada a eventos | 4, 5 (ADR-0012) | coberto |
+| NFR-039 | Arquitetura modular | 2 (catálogo com documento dono por módulo) | coberto |
+| NFR-040 | Contratos entre módulos | 3 regra 1 (assembly `Contracts`), 4, 8 e documentos donos | coberto |
+| NFR-041 | Sem dependências circulares | 3 (camadas, só `Contracts`, teste de dependências na CI — doc 16) | coberto |
+
+## 11. Pendências deste documento
 
 - Campos detalhados de cada seção do Flight State: nos documentos donos (05–13).
 - Teste de viabilidade do cliente SimConnect (ADR-0014) pode mudar a parte interna do SimConnect Bridge, não seus contratos.
