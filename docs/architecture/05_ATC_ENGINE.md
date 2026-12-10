@@ -364,3 +364,208 @@ Nenhuma ação cita valor sem origem em 1.1; nenhuma ação autoriza procediment
 ### 6.10 Emergência
 
 `AcknowledgeEmergency`, `OfferDirectVectors`, `OfferRunwayOfChoice`, `ClearDescentUnrestricted`, `SuppressNonEssentialHandoffs`. Disparo: intenção `Mayday`/`PanPan` ou squawk 7700 lido no simulador. 7600 entra como `LostComm`; 7500 só é registrado. As ações continuam vindo do motor; a IA não "conversa livremente" na emergência (R04 §2 Q06).
+
+## 7. Valores críticos sem dados do mundo real
+
+Cada valor é calculado pelo motor a partir dos dados do simulador e de regras do aplicativo (R04 §2 Q08). Sem dado, a ação que o exige fica indisponível (`ATC_SLOT_UNAVAILABLE`); nada é completado por outra fonte (DATA-038, ADR-0001).
+
+### 7.1 Rota e limite de autorização
+
+Plano de voo lido do simulador (`SIM`) ou informado pelo usuário (`PIL`): "cleared to [destino] as filed"; limite = destino do plano. Sem plano: nenhuma autorização IFR; VFR permitido. A rota nunca é inventada nem otimizada pelo motor.
+
+### 7.2 Procedimentos (ADR-0015)
+
+- **SID:** só se existir `DEPARTURE` nos dados com `RUNWAY_TRANSITION` para a pista em uso e cuja transição de rota ou última perna coincida com o primeiro fixo do plano. Senão, instrução no lugar de procedimento: "fly runway heading" ou "radar vectors" (R04 §2 Q08).
+- **STAR:** mesma lógica, a partir do último fixo do plano e da pista prevista.
+- **Aproximação:** `APPROACH` dos dados para a pista; tipo pelo equipamento informado da aeronave; prioridade (regra do aplicativo): ILS, RNAV, VOR, NDB, visual.
+- Procedimento pedido pelo piloto e ausente nos dados: `Unable` mais vetor ou instrução; nunca o procedimento. Cartas externas não entram (ADR-0002, ADR-0015).
+
+### 7.3 Altitude inicial
+
+Com SID: "climb via SID" ou a maior restrição de altitude publicada nas pernas dos dados. Sem SID: regra do aplicativo = mínimo entre o cruzeiro do plano e a elevação do aeroporto + 5.000 ft, arredondado para 1.000 ft (valor inicial proposto, R04 §2 Q08, a calibrar).
+
+### 7.4 Squawk
+
+Pool do perfil (P2, se ADR-0011 aceito) ou pool mínimo (1.2); determinístico por sessão; único entre o tráfego conhecido (13); nunca 7500, 7600 ou 7700.
+
+### 7.5 Frequência de saída
+
+Departure do aeroporto, senão Approach, senão Center resolvível, todos dos dados (`SIM`). Sem nenhuma, a frase é omitida.
+
+### 7.6 Pista em uso
+
+Delegada a `IAirportFacilities.DecideRunwayInUse` (doc 07 §3.9.1), que aplica a regra do R04 §2 Q08: maior componente de proa com vento de pelo menos 5 kt; desempate por comprimento, ILS e menor número; histerese de 10 min. A razão da escolha vai para o log (`APP_RULE`). Resolve a pendência P07-05 do doc 07: a regra é a do R04.
+
+### 7.7 Altitude, nível e transição (ADR-0011, proposta)
+
+- Altitude/nível de transição não existe nos dados do MSFS 2020 (R01 §Q07; `INDISPONÍVEL`). Uso conforme a tabela de 1.2 nos dois desfechos do ADR-0011.
+- Níveis de voo só são falados quando o perfil fornece o nível de transição; sem ele, todo valor vertical é dito como altitude em pés.
+- Pedido de nível do piloto: aceito em passos de 1.000 ft (P1) ou pela regra de níveis do perfil (P2).
+
+### 7.8 Vetoração
+
+- **Para a final:** interceptar o curso final **dos dados** a 30°, pelo menos 2 NM antes do FAF, na altitude do FAF dos dados (R04 §2 Q08).
+- **Altitude de vetoração:** a mínima publicada nas pernas dos dados; sem dado, 3.000 ft AGL com sinalização `APP_RULE`, porque obstáculos não estão nos dados (R04 §2 Q08).
+- **Rumos** em graus magnéticos, arredondados a 5°, calculados com o `MAGVAR` do aeroporto dos dados.
+
+### 7.9 Separação e sequenciamento
+
+Regras em 13. Mínimos numéricos só com P2 (1.2).
+
+### 7.10 Ajuste de altímetro
+
+QNH = `SEA LEVEL PRESSURE` da amostra no ponto da aeronave, arredondado para baixo (hPa); polegadas de mercúrio no perfil FAA-EN. A amostra só vale perto do aeroporto (12.2).
+
+## 8. Intenções do piloto
+
+O ATC Agent classifica a transmissão numa intenção e extrai os slots (doc 08); o motor **reconfere deterministicamente** cada slot numérico na transcrição antes de usá-lo (ADR-0009). Taxonomia (R04 §2 Q06):
+
+| Grupo | Intenções |
+|---|---|
+| Pedidos | `RequestIfrClearance`, `RequestVfrDeparture`, `RequestPushback`, `RequestTaxi`, `RequestProgressiveTaxi`, `RequestTakeoff`, `RequestLineUp`, `RequestRunwayCrossing`, `RequestClimb`, `RequestDescent`, `RequestDirect`, `RequestVectors`, `RequestApproach`, `RequestLanding`, `RequestTouchAndGo`, `RequestFrequencyChange`, `RequestWeather`, `RequestParking` |
+| Reportes | `InitialCall`, `PositionReport`, `ReportAltitude`, `ReportReady`, `ReportEstablished`, `ReportRunwayVacated`, `ReportGoAround`, `ReportInformationReceived` |
+| Respostas | `Readback`, `Acknowledge`, `Unable`, `Affirm`, `Negative` |
+| Controle de diálogo | `SayAgain` (com ou sem item), `Correction`, `Standby`, `RadioCheck` |
+| Emergência | `Mayday`, `PanPan`, `MinimumFuel`, `CancelEmergency` (squawks 7500/7600/7700 chegam como evento, não como intenção) |
+| Fora de domínio | `Unknown` → `SayAgain`; o motor nunca improvisa |
+
+Cada intenção tem a lista de ações que pode desencadear em cada papel; intenção sem ação disponível no controlador ativo leva a `Unable` + `RedirectToStation` (5.5).
+
+## 9. Cotejamento
+
+### 9.1 Itens obrigatórios
+
+Segundo o resumo do Anexo 11, cap. 3 (fonte secundária, R04 §2 Q06): autorização de rota; autorizações e instruções de pista (entrar, pousar, decolar, manter antes de, cruzar, regressar); pista em uso; ajuste de altímetro; código SSR; níveis; rumo e velocidade; nível de transição. Regra do aplicativo acrescentada: **frequência** em instrução de troca. Cada ação declara seus itens em `ActionSpec.requiredReadback` (15.5).
+
+### 9.2 Avaliação determinística
+
+1. Os slots do cotejamento são extraídos da transcrição por parser determinístico (callsign, pista, nível/altitude, rumo, velocidade, squawk, frequência, limite, vias); o ATC Agent só ajuda a separar a intenção (doc 08).
+2. Comparação com `PendingClearance.requiredReadback`.
+3. Resultado: `COMPLETE`, `MISSING(itens)`, `WRONG(item, ouvido, esperado)` ou `CALLSIGN_MISMATCH`.
+4. `WRONG` → `CorrectReadback` ("negative, [item correto]"; DECEA-PT "negativo, ..."). `MISSING` de item obrigatório → `RequestReadback` do item. Itens não obrigatórios ausentes são aceitos.
+5. Duas falhas seguidas → o controlador repete a instrução completa e o PM recebe alerta. Sem resposta → T1 e T3 (5.3).
+6. Cotejamento feito pelo PM (doc 08, PM-021) passa pela mesma avaliação.
+
+### 9.3 Repetição
+
+`SayAgain` sem item → `RepeatLast` com o texto **já validado** do Flight State (`comms`), sem nova chamada à IA. `SayAgain(item)` → repete só o slot pedido, por gabarito.
+
+```json
+{
+  "PendingClearance": {
+    "clearanceId": "c-55", "controllerId": "XXXX_GND", "actionId": "IssueTaxi",
+    "issuedAt": "ISO-8601", "stateVersion": 1842,
+    "items": { "runway": "27", "holdShort": "27", "taxiVias": ["A", "B"] },
+    "requiredReadback": ["runway", "holdShort"],
+    "attempts": 0, "status": "PENDING|COMPLETE|FAILED"
+  }
+}
+```
+
+## 10. Turno de comunicação
+
+### 10.1 Pipeline (detalha 02 §7.2)
+
+1. `TranscriptReady` chega ao Flight Session Manager com destinatário decidido pelo botão de PTT (ADR-0016). Interfone → PM Agent (doc 08); rádio → passos seguintes.
+2. Estação do rádio transmissor por `IAtcStationResolver` (doc 06). `UNKNOWN` ou `AMBIGUOUS` → nenhuma resposta de controlador; aviso do PM/UI; fim do turno.
+3. `IAtcEngine.PlanTurn(snapshot, PilotTransmission)` → `TurnPlan`: ações permitidas para o controlador ativo, com slots já calculados, gabarito renderizado de cada uma e `GroundingSet`.
+4. `IAtcAgent.Respond(contexto derivado, transcrição, TurnPlan)` (doc 08) → resposta JSON do ADR-0009.
+5. `ITransmissionValidator.Validate(resposta, TurnPlan)` (doc 08). Rejeitada: uma nova tentativa com o motivo; rejeitada de novo ou IA indisponível → gabarito da ação.
+6. `IAtcEngine.Apply(snapshot, ActionSelection)` → `EngineDecision` com `stateDelta`, eventos, temporizadores e `PendingClearance`.
+7. O Flight Session Manager aplica o `stateDelta` (escritor único), despacha os eventos e envia `transmissionText` ao TTS com a voz da estação (doc 10).
+
+Uma resposta de controlador por transmissão do piloto. O motor pode também gerar transmissões sem pedido (handoff, alerta, informação de tráfego, lembrete): nesse caso o passo 4 recebe "sem transcrição" e o Agent só redige a ação já escolhida pelo motor.
+
+### 10.2 `TurnPlan`
+
+```json
+{
+  "turnId": "uuid", "stateVersion": 1842, "controllerId": "XXXX_GND", "stationRole": "GROUND",
+  "radioFrequencyHz": 121900000, "recipientCallsign": "N123AB", "profile": "ICAO-EN", "language": "en",
+  "intentHint": "RequestTaxi|null",
+  "allowedActions": [
+    { "actionId": "IssueTaxi", "slots": { "runway": "27", "taxiVias": ["A", "B"], "holdShort": "27" },
+      "slotOrigins": { "runway": "APP", "taxiVias": "SIM", "holdShort": "SIM" },
+      "templateText": "November one two three alpha bravo, runway two seven, taxi via alpha bravo, hold short runway two seven",
+      "requiredReadback": ["runway", "holdShort"] },
+    { "actionId": "SayAgain", "slots": {}, "templateText": "November one two three alpha bravo, say again" }
+  ],
+  "groundingSet": { "numbers": ["27"], "phoneticWords": ["alpha", "bravo"], "properNames": ["November one two three alpha bravo"] }
+}
+```
+
+### 10.3 Estado vencido
+
+Se o Flight State mudou entre `PlanTurn` e `Apply` de forma que invalida a ação (por exemplo, pista ocupada, frequência trocada), `Apply` devolve `SES_STALE_STATE` e o turno é replanejado **uma vez** sobre o instantâneo novo; nova falha → `Standby` por gabarito e registro (R04 §2 Q10 item 5; ADR-0012).
+
+### 10.4 Transmissões do PM
+
+O PM Agent pode propor uma transmissão ao ATC (doc 08). Ela entra no mesmo pipeline como se fosse do piloto, **no rádio e na frequência efetivamente sintonizados** (master prompt §7.2; PM-019 a PM-022). O PM nunca fala com estação de outra frequência.
+
+### 10.5 Sem IA
+
+Com o AI Provider Manager em contingência (doc 09), o passo 4 é substituído por NLU de gramática restrita (doc 08) e o passo 5 transmite o gabarito. O motor funciona igual: a decisão nunca dependeu da IA (ADR-0003).
+
+## 11. Phraseology Renderer
+
+### 11.1 Estrutura dos gabaritos
+
+Um gabarito por par (ação, perfil), versionado com o código. Campos: `templateId`, `actionId`, `profile` (`ICAO-EN`, `FAA-EN`, `DECEA-PT`), `language`, `order` (lista ordenada de elementos), `variants` (variantes equivalentes, escolhidas por semente determinística da sessão) e `requiredSlots`. Ordem dos elementos (ATC-086): **indicativo do destinatário → nome da estação quando exigido → conteúdo na ordem do perfil → condição/limite**. O renderizador nunca completa um slot ausente: falha com `ATC_RENDER_SLOT_MISSING`.
+
+### 11.2 Exemplos (ICAO-EN)
+
+| Ação | Gabarito (valores ilustrativos) |
+|---|---|
+| `IssueIfrClearance` | "{callsign}, cleared to {clearanceLimit} airport, {sid} departure, climb {initialAltitude}, squawk {squawk}, departure frequency {departureFrequency}" |
+| `IssueTaxi` | "{callsign}, runway {runway}, taxi via {taxiVias}, hold short runway {holdShort}" |
+| `CrossRunway` | "{callsign}, cross runway {runway}" |
+| `ClearTakeoff` | "{callsign}, wind {windDir} degrees {windKt} knots, runway {runway}, cleared for takeoff" |
+| `HandoffTo` | "{callsign}, contact {stationName} {frequency}" |
+| `CorrectReadback` | "{callsign}, negative, {itemCorrect}" |
+| `SayAgain` | "{callsign}, say again" |
+
+Os gabaritos FAA-EN e DECEA-PT seguem o mesmo esquema com a ordem e os termos do perfil. **As diferenças regionais detalhadas** (por exemplo, leitura de frequências e de níveis) vêm de R04 §2 Q05, que só leu as publicações FAA e DECEA por trechos de busca (portais com HTTP 403); cada gabarito FAA-EN e DECEA-PT precisa ser conferido contra a edição vigente antes da Fase 3 (V-05.4).
+
+### 11.3 Leitura de números e indicativos
+
+Regras do renderizador, aplicadas só a valores do motor (o texto final continua sujeito ao validador):
+
+- **Dígitos:** lidos um a um; o perfil define a palavra de cada dígito (em ICAO-EN, "niner" para 9).
+- **Frequência:** dígitos um a um com separador decimal do perfil; canais de 8,33 kHz lidos com todos os dígitos do canal (doc 06).
+- **Altitude:** milhares e centenas ("two thousand five hundred") no perfil ICAO-EN/FAA-EN; nível de voo como "flight level" + dígitos, só quando o perfil fornece o nível de transição (7.7).
+- **Rumo:** três dígitos; **pista:** dígitos do número mais designador por extenso (`L` → "left"); **squawk:** quatro dígitos.
+- **Indicativo:** matrícula pelo alfabeto fonético; companhia + número de voo quando o perfil da aeronave os fornecer (doc 03); abreviação do indicativo só depois de a estação a usar primeiro.
+- **Vias de táxi:** nome de `TAXI_NAME` letra a letra pelo alfabeto fonético, com dígitos quando houver ("alpha two").
+- O renderizador produz também a forma escrita para a transcrição na UI (02 §7.2: transcrição = texto validado).
+
+### 11.4 `GroundingSet`
+
+Para cada transmissão renderizada, o renderizador lista os tokens que o validador aceitará (emenda ao ADR-0009): todos os números e palavras fonéticas derivados dos slots, os nomes próprios (indicativo, nome da estação, via, procedimento) e o vocabulário fixo do gabarito. O Transmission Validator (doc 08) rejeita qualquer número, palavra fonética ou nome próprio fora desse conjunto.
+
+## 12. ATIS e meteorologia
+
+### 12.1 Fonte
+
+Só no ponto da aeronave (R04 §2 Q12): `AMBIENT WIND DIRECTION`/`VELOCITY`, `SEA LEVEL PRESSURE`, `AMBIENT TEMPERATURE`, `AMBIENT VISIBILITY` (baixa confiança), `AMBIENT PRECIP STATE/RATE` (doc 03). As funções de METAR do SimConnect estão depreciadas no 2020. Teto, nuvens, ponto de orvalho e RVR: **INDISPONÍVEIS** — não são ditos nem preenchidos pela IA.
+
+### 12.2 ATIS da origem
+
+Gerado com a aeronave no solo do aeroporto ou a até 5 NM e abaixo de 3.000 ft AGL: QNH (7.10); vento convertido para magnético com o `MAGVAR` do aeroporto, arredondado a 10°, média de 2 min; temperatura; visibilidade com aviso de baixa confiança; precipitação; pista em uso (7.6); nível de transição só se o perfil o tiver (7.7). Letra sequencial por aeroporto, que muda quando o vento muda mais de 30° ou 5 kt, o QNH mais de 1 hPa, ou a pista em uso (regras do aplicativo, R04 §2 Q12, valores iniciais propostos, a calibrar).
+
+### 12.3 ATIS do destino
+
+A amostra no ponto da aeronave não representa o destino. Opção adotada (R04 §2 Q12, opção a): "ATIS indisponível" até a aeronave entrar a 30 NM do destino e abaixo de FL100; daí em diante o ATIS é gerado com a amostra local e marcado como tal no log.
+
+### 12.4 Vento na autorização de pista
+
+A amostra atual da aeronave, quando ela está na pista ou na final curta.
+
+## 13. Tráfego
+
+- **Fonte:** tráfego observado no simulador (Traffic Monitor) e, se habilitado, tráfego injetado (AI Traffic Injector), ambos na seção `traffic` do Flight State (ADR-0019; doc 12). Tráfego externo só aparece em informação de tráfego, com origem `EXTERNAL`.
+- **Pista ocupada:** qualquer aeronave observada dentro do retângulo da pista (doc 07 §3.1 item 5) bloqueia `LineUpAndWait`, `ClearTakeoff`, `ClearLand`, `ClearTouchAndGo` e `CrossRunway` para essa pista. Regra binária, válida nos dois desfechos do ADR-0011.
+- **Final curta:** aeronave a menos de 3 NM da cabeceira na final bloqueia `ClearTakeoff` e `LineUpAndWait` (valor inicial proposto, a calibrar).
+- **Separação e sequenciamento** (só com mínimos do perfil, ADR-0011): fila FIFO por ETA ao FAF; `SpeedControl` e `TurnHeading` de espaçamento até a separação; espera só em fixo dos dados (R04 §2 Q08).
+- **Informação de tráfego:** posição relativa (relógio e distância), tipo e altitude, quando o tráfego estiver a menos de 5 NM e 1.000 ft (valores iniciais propostos, a calibrar).
+- **Tráfego nativo não é instruído:** o motor não emite autorizações para aeronaves que o aplicativo não criou (ADR-0019 item 1); quanto ao tráfego injetado, o motor também só informa, porque o movimento é do injetor.
+- **Multiplayer:** não confiável (ADR-0019); não bloqueia pista por si só, apenas gera informação de tráfego marcada como de baixa confiança.
