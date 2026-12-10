@@ -105,7 +105,7 @@ flowchart TB
 Regras (verificadas por teste de arquitetura de dependências na CI — doc 16):
 
 1. **Todo módulo depende só do assembly `Contracts`** (interfaces, DTOs imutáveis, eventos, códigos de erro) e da infraestrutura. Nenhum módulo referencia a implementação de outro; a ligação é feita no Composition Root. Isso elimina dependências circulares por construção.
-2. **Escrita no simulador só pelo Action Permission Layer.** Nenhum módulo além dele chama métodos de escrita do `ISimConnectBridge` (comandos de cockpit, criação de objetos de IA).
+2. **Escrita no simulador só pelo Action Permission Layer.** A escrita fica numa interface separada, `ISimConnectCommandSink` (comandos de cockpit e operações com objetos de IA), registrada no Composition Root só para o Action Permission Layer; os demais módulos recebem apenas `ISimConnectBridge`, que é de leitura. Toda chamada leva `approvalRef` (registro de auditoria da aprovação) e só aceita comandos do catálogo fixo do doc 03. *(Emenda de 2026-12-10, pendências P03-04/P03-06.)*
 3. **Flight State só é escrito pelo Flight Session Manager.** Os demais módulos publicam eventos; o Flight Session Manager os aplica e publica o novo instantâneo. O ATC Engine devolve decisões (`EngineDecision` com `stateDelta`), não altera o estado diretamente.
 4. **Optional Charts Manager e External Traffic Provider não referenciam o banco operacional** nem o ATC Engine (ADR-0002, ADR-0017). Tráfego externo entra só como evento de tráfego, rotulado como externo.
 5. **Agentes de IA não executam nada.** Devolvem JSON conforme contrato; o núcleo decide (ADR-0003, ADR-0009).
@@ -129,7 +129,7 @@ Regras (verificadas por teste de arquitetura de dependências na CI — doc 16):
 ```
 
 - **Nomes de eventos:** PascalCase, substantivo + particípio no passado (`RadioFrequencyChanged`, `StationResolved`, `TransmissionValidated`, `HandoffInstructed`). Cada documento dono lista os eventos que publica e consome; nenhum evento é publicado por mais de um módulo.
-- `stateVersion` = versão do Flight State em que o emissor se baseou. Decisões calculadas sobre versão vencida são descartadas com `SES_STALE_STATE` (ADR-0012).
+- `stateVersion` = versão do Flight State em que o emissor se baseou. Decisões calculadas sobre versão vencida são descartadas com `SES_STALE_STATE` (ADR-0012). Eventos de **observação** que não derivam do Flight State (amostras do simulador, áudio capturado, progresso de extração) levam `stateVersion: null`. *(Emenda de 2026-12-10, P03-03/P04-05.)*
 - `correlationId` liga todos os eventos de um mesmo turno de comunicação (seção 7.2).
 - Todo evento é gravável e reproduzível (base dos testes de cenário — doc 16). Eventos não carregam segredos nem áudio.
 
@@ -140,7 +140,7 @@ Instantâneo imutável, versionado (`stateVersion` inteiro crescente), publicado
 | Seção | Conteúdo (resumo) | Alimentada por |
 |---|---|---|
 | `session` | id da sessão, início, perfil regional ativo, idioma, nível de autonomia do PM | Flight Session Manager, UI |
-| `connection` | estado da conexão, versão/build do simulador e do SimConnect | SimConnect Bridge |
+| `connection` | estado da conexão; à parte, estado de execução do simulador (carregando, em execução, pausado); versão/build do simulador e do SimConnect | SimConnect Bridge |
 | `aircraft` | `AircraftState`, `AircraftCapabilities`, callsign | Aircraft State Monitor |
 | `radios[]` | `RadioState` por COM; estação resolvida por rádio | Radio Frequency Manager, ATC Station Resolver |
 | `surface` | aeroporto atual, elemento de superfície (pista, taxiway, estacionamento), proximidade de hold short | Airport Facilities Manager, Taxiway Graph Engine |
@@ -243,8 +243,9 @@ Formato `DOMÍNIO_NOME` em maiúsculas com sublinhado. Prefixos reservados por d
 
 ## 9. Convenções transversais
 
-- **Unidades internas:** frequências em Hz (inteiro); distâncias em metros; altitudes em pés; velocidades em nós; ângulos em graus; tempo em UTC. Conversão na borda do módulo que lê o dado (R01).
-- **Estado de disponibilidade** de todo dado vindo do simulador: `PRESENT`, `ABSENT_IN_SIM`, `NOT_EXTRACTABLE`, `INCOMPLETE` (R02). Nunca valor padrão silencioso.
+- **Unidades internas:** frequências em Hz (inteiro); distâncias em metros; altitudes em pés; velocidades em nós; ângulos em graus; massas em libras (como o SimConnect entrega); tempo em UTC. Conversão na borda do módulo que lê o dado (R01).
+- **Estado de disponibilidade** de todo dado vindo do simulador: `PRESENT`, `ABSENT_IN_SIM`, `NOT_EXTRACTABLE`, `INCOMPLETE` (R02). Nunca valor padrão silencioso. O banco acrescenta `NOT_YET_EXTRACTED`, estado interno antes da primeira extração (ADR-0018).
+- **Navdata de terceiros instalado no simulador** (Q-13): rótulo de origem `SIMULATOR` com a marca `TERCEIROS_NO_SIMULADOR`, nunca `EXTERNAL`; até a decisão do proprietário, os documentos operam aceitando-o com a marca.
 - **Rótulo de origem** em tudo que é exibido ou falado: `SIMULATOR`, `APP_RULE` (ADR-0010, ADR-0011), `USER`, `EXTERNAL`.
 - **Configuração:** nada de segredo em arquivo versionado; chaves pelo `ICredentialStore`.
 - **Idioma:** documentação em pt-BR; identificadores em inglês.
