@@ -402,3 +402,427 @@ function search(src, targets, crossingsOk):
 ```
 
 `buildResult` agrupa as arestas consecutivas por `nameIndex` e `pathType` (3.6), calcula `totalLengthM`, `costBreakdown` (comprimento, curvas, troca de nome, sem nome) e `degradation[]`. **Rotas alternativas**, se pedidas (limite k = 3, R03 §Q03): penaliza-se as arestas da melhor rota e recalcula-se; cada alternativa passa pelas mesmas regras de 3.5.3.
+
+### 3.6 Da rota à instrução falável
+
+`ITaxiInstructionBuilder.Build(route)` transforma a rota em `TaxiInstruction`: uma lista de passos estruturados para o ATC Engine e o Phraseology Renderer (doc 05). Este módulo **não redige fraseologia**: entrega os fatos que podem ser falados (R03 §Q04; TAXI-015, TAXI-021, TAXI-030).
+
+1. **Agrupamento.** Arestas consecutivas com o mesmo `nameIndex` e tipo diferente de `RUNWAY` formam um trecho. O nome vem só de `TAXI_NAME.NAME` (até 32 caracteres na API, R03 §Q04). Nenhum outro texto pode virar nome de via.
+2. **Trecho sem nome.** Nunca se inventa. Em ordem:
+   - trecho curto (menos de 60 m, valor inicial proposto, a calibrar) entre dois trechos nomeados: **omitido**; a instrução salta para o próximo nome;
+   - trecho longo, ou que leva a estacionamento ou pista: referência por **destino**, sem nome de via ("to the apron", "to gate C22" só se o rótulo existir e for único, 3.3.5);
+   - ambiguidade persistente (vários ramos sem nome): rota `DEGRADED_UNNAMED` (3.4.2) e recomendação de progressive taxi (3.8).
+3. **Pontos de decisão.** Em nó de grau 3 ou mais onde a rota muda de nome, o passo leva `turn` (`LEFT`, `RIGHT`, `STRAIGHT`), pelo sinal do produto vetorial entre as direções de chegada e de saída; usado no modo progressivo.
+4. **Pistas no meio da rota.** Cada trecho de pista (3.5.3) vira passo próprio `CROSS_RUNWAY(runwayId)` ou `USE_RUNWAY(runwayId)`, nunca implícito, com os hold shorts das duas pontas.
+5. **Fim da rota.** Destino hold short: último passo `HOLD_SHORT(runwayEndText)`, com o texto da **extremidade** em uso (3.1 item 3); sem texto falável (`text=null`), o passo sai sem número e a rota é marcada `hasUnspeakableRunway`. Destino estacionamento: `TO_PARKING(label)`.
+
+```json
+{
+  "schema": "taxi-instruction/1",
+  "routeId": "r-17", "graphId": "", "stateVersion": 1842,
+  "steps": [
+    { "kind": "VIA", "name": "A", "lengthM": 420.0, "turn": null },
+    { "kind": "VIA", "name": "B", "lengthM": 310.0, "turn": "LEFT" },
+    { "kind": "CROSS_RUNWAY", "runwayId": "R:04/22", "runwayText": "04/22", "holdShorts": ["P:50", "P:51"] },
+    { "kind": "HOLD_SHORT", "runwayEndText": "10", "nodeId": "P:88" }
+  ],
+  "vias": ["A", "B"], "holdShort": "10", "crossings": ["R:04/22"],
+  "flags": { "degraded": false, "hasUnnamed": false, "hasUnspeakableRunway": false },
+  "origin": "SIMULATOR"
+}
+```
+
+`vias`, `holdShort` e `crossings` são os **slots** que o ATC Engine fornece ao ATC Agent e ao Transmission Validator (ADR-0009): o validador rejeita qualquer nome de via que não esteja em `vias` (emenda de negar por padrão).
+
+### 3.7 Monitor de progresso
+
+`ITaxiProgressMonitor` acompanha a aeronave do jogador enquanto houver rota ativa. É ativado e desativado pelo ATC Engine (D07-07): `Activate(routeId, MonitorContext)` depois da leitura da autorização, `Deactivate(reason)` na decolagem, na chegada ou no cancelamento. Todos os limiares abaixo são **valores iniciais propostos, a calibrar** (R03 §Q05, EXPERIMENTAL; V-10, V-11).
+
+#### 3.7.1 Entradas e taxa
+
+- Amostra `AircraftStateUpdated` (doc 03): `lat`, `lon`, `headingTrueDeg`, `gsKt`, `onGround`, `simPaused`, horário da amostra.
+- Taxa alvo **4 Hz no solo** (doc 03 D03-01). A 30 kt o passo entre amostras é cerca de 3,9 m (R03 §Q05). Abaixo do alvo (`SIM_RATE_BELOW_TARGET`), o monitor continua, mas a confiança dos eventos baixa para `LOW` (2.2).
+- `MonitorContext`: modo (`PUSHBACK`, `TAXI`, `HOLD`, `LINEUP`, `DONE`), autorizações vigentes por hold short e por pista (lidas de `IClearanceView`, doc 05), `stateVersion` lida.
+
+#### 3.7.2 Hold short por interseção de segmentos
+
+Para cada hold short H à frente na rota e ainda não liberado: a linha de espera é a de 3.3.4 (D07-02), deslocada para trás pela **margem de nariz** (metade do comprimento da aeronave se informado pelo usuário; sem esse dado, 0 m e confiança `LOW`; V-11). A cada amostra:
+
+- **Violação:** o segmento entre a amostra anterior e a atual cruza a linha → `HoldShortCrossed(H, cleared=false)`. A regra não depende da taxa de amostragem, o que evita "pular" a linha.
+- **Aproximação:** distância assinada à linha menor que 60 m com velocidade acima de 8 kt → `HoldShortApproached(H)` (distância de frenagem v²/2a com a ≈ 1 m/s², R03 §Q05).
+- **Parada correta:** velocidade abaixo de 1 kt antes da linha e a menos de 30 m dela → `HoldShortReached(H)`.
+- Hold short com `confidence` diferente de `HIGH` não é monitorado como hold short da pista, só como "ponto de espera sem pista derivável" (R03 §Q05).
+
+#### 3.7.3 Map matching
+
+Candidatas: arestas a no máximo R_busca = máx(40 m, 2 × envergadura). Pontuação = distância lateral normalizada + diferença de proa normalizada (aresta bidirecional: a menor das duas direções). Dentro do corredor se a distância lateral for até máx(`WIDTH`/2, 8 m) + 5 m; fora do corredor com 1,5 × esse valor. Histerese: a aresta atual só é trocada se a nova pontuação for pelo menos 20% melhor; em nó de interseção, duas candidatas convivem por até 3 s. Aresta sem largura usa 15 m. Taxiways paralelas: a proa desempata.
+
+#### 3.7.4 Desvio, parada e chegada
+
+| Evento | Regra | Valores iniciais propostos |
+|---|---|---|
+| `TaxiOffRouteDetected` | aresta atual fora da rota e fora do corredor da rota por T_desvio, com velocidade acima de 3 kt | T_desvio = 3 s |
+| `TaxiWrongTurnDetected` | além do desvio, proa alinhada (menos de 30°) a uma aresta de saída do último nó de decisão, depois de 20 m nela | 30°, 20 m |
+| `TaxiStopDetected` | velocidade abaixo de 1 kt por T_parada fora de estacionamento, hold short, fila autorizada ou estado de espera | T_parada = 20 s |
+| `TaxiStuckDetected` | mesma condição por 90 s | 90 s (valor usado por `mrlm-net`, 2024, R03 §Q05) |
+| `TaxiDestinationReached` | menos de 15 m do nó de destino com velocidade abaixo de 3 kt, ou dentro de `RADIUS` do estacionamento; gate: proa a ±20° de `HEADING` | 15 m, 3 kt, 20° |
+| `TaxiLegApproached` / `TaxiLegCompleted` | fim de perna a menos de D_aviso / nó de fim de perna alcançado | D_aviso de 3.8 |
+
+No modo `PUSHBACK` não se avalia desvio. Corte de curva por aeronave grande: tolerância 1,5 × corredor quando a envergadura informada passar de um limite a calibrar.
+
+#### 3.7.5 Relocalização
+
+Salto de posição maior que 200 m entre amostras, intervalo maior que 5 s, ou simulação pausada: o monitor reinicia a localização, publica `TaxiRelocalized` e **não** emite alarme (teleporte, slew, recarga de voo). Temporizadores de parada ficam suspensos durante a pausa.
+
+#### 3.7.6 Incursão em pista
+
+Retângulo da pista (3.1 item 5) expandido 5 m lateralmente. Aeronave dentro por 2 s ou mais sem autorização vigente de entrar, cruzar, alinhar ou decolar nessa pista → `RunwayIncursionDetected(runwayId)`. `RunwayEntered`/`RunwayExited` são publicados sempre, com ou sem autorização (insumo da saída de pista do doc 05, ATC-107). `LENGTH` exclui blast pad e overrun (R03 §Q05). Pistas paralelas próximas: vale a menor distância ao eixo.
+
+#### 3.7.7 Idempotência
+
+Cada evento tem estado próprio: `TaxiOffRouteDetected` só é reemitido depois de a aeronave voltar ao corredor e sair de novo; alarmes repetidos têm intervalo mínimo de reemissão (valor inicial proposto 10 s). O monitor nunca decide a resposta do ATC: publica o fato, e o ATC Engine decide (ADR-0003).
+
+#### 3.7.8 Pseudocódigo
+
+```text
+function update(s) -> events                                         # R03 §4.6, ampliado
+    p = project(s.lat, s.lon, frame)                                  # plano local (3.2)
+    if invalid(s): return [SampleRejected(APT_SAMPLE_INVALID)]
+    if last and (dist(p, last.p) > 200 or s.t - last.t > 5 or s.paused):
+        relocalize(p); return [TaxiRelocalized]
+    ev = []
+    for H in route.holdShortsAhead:                                   # 3.7.2, antes de qualquer histerese
+        line = H.line.shiftedBack(noseMargin)
+        if segmentCrosses(last.p, p, line): ev += HoldShortCrossed(H, cleared = ctx.isCleared(H))
+        elif approaching(H, p, s.gsKt): ev += once(HoldShortApproached(H))
+        elif stoppedBefore(H, p, s.gsKt): ev += once(HoldShortReached(H))
+    for R in runwaysNear(p):                                          # 3.7.6
+        if insideRect(p, R, 5m) for >= 2s:
+            ev += once(RunwayEntered(R))
+            if not ctx.isClearedOnRunway(R): ev += once(RunwayIncursionDetected(R))
+        elif wasInside(R): ev += once(RunwayExited(R))
+    edge = mapMatch(p, s.headingTrueDeg, hysteresis = 0.8)            # 3.7.3
+    if ctx.mode != PUSHBACK: ev += checkDeviation(edge, p, s)         # 3.7.4
+    ev += checkStop(s); ev += advanceLegs(p); ev += checkArrival(p, s)
+    last = {p, t: s.t}
+    return ev
+
+### 3.8 Progressive taxi
+
+Modo opcional, habilitado pelo usuário ou pedido pelo piloto ("request progressive"), e modo recomendado para rotas `DEGRADED_UNNAMED` (R03 §Q06; TAXI-020). A prática da FAA (JO 7110.65, 3-7-2) só foi lida por resumo de busca; o texto vigente não foi confirmado (R03 §6).
+
+1. O roteador calcula a rota completa **internamente**; o Instruction Builder a divide em **pernas**, delimitadas por pontos de decisão (mudança de nome, ou nó de grau 3 ou mais com curva), trechos de pista e hold shorts.
+2. Só a perna atual e a próxima são entregues ao ATC Engine para fala (no máximo 2 pernas à frente).
+3. A próxima perna é liberada quando a aeronave está a menos de D_aviso do fim da perna atual **e** está confirmada na rota (sem `TaxiOffRouteDetected` ativo), ou quando o piloto pede. D_aviso = 80 m ou 10 s à velocidade atual, o que for maior, com mínimo de 40 m (valores iniciais propostos, a calibrar).
+4. Em desvio, a rota é recalculada a partir da posição atual **se** houver rota nos dados; senão, aplica-se o nível de degradação correspondente (3.4.2).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> ActiveLeg: rota ativa em modo progressivo
+    ActiveLeg --> LegApproaching: distância ao fim < D_aviso e na rota
+    ActiveLeg --> Replanning: TaxiOffRouteDetected
+    LegApproaching --> NextLegIssued: ATC Engine libera a próxima perna
+    NextLegIssued --> ActiveLeg: nova perna corrente
+    LegApproaching --> HoldingShort: fim da perna é hold short
+    Replanning --> ActiveLeg: rota encontrada nos dados
+    Replanning --> Degraded: sem rota (3.4.2)
+    HoldingShort --> ActiveLeg: cruzamento autorizado
+    ActiveLeg --> Done: TaxiDestinationReached
+    Done --> [*]
+```
+
+### 3.9 Pista em uso, estacionamento e pushback
+
+Escolhas determinísticas, só com dados do simulador; toda regra é `APP_RULE` e registra a razão (R03 §Q07; ADR-0001). **Nunca** se usa a pista da carta ou do mundo real.
+
+#### 3.9.1 Pista em uso (D07-08)
+
+Entradas: pistas do modelo (3.1) e vento no ponto da aeronave (`environment.windKt`, `environment.windDirTrueDeg`, doc 03). A meteorologia só existe no ponto da aeronave (R04 §Q12): para outro aeroporto, o vento é **indisponível**.
+
+1. Descartar extremidades sem texto falável, fechadas, ou inadequadas à aeronave (comprimento mínimo e superfície informados pelo usuário; sem esses dados, nenhuma é descartada por isso).
+2. Com vento de pelo menos 5 kt: maior componente de proa (R04 §Q08).
+3. Vento abaixo de 5 kt, ou indisponível (`WIND_UNAVAILABLE`): desempate por comprimento, depois extremidade com ILS nos dados, depois menor número.
+4. Histerese: a pista em uso só muda depois de 10 minutos de condição sustentada (R04 §Q08).
+5. A decisão (`RunwayInUseDecision`) traz extremidade escolhida, razão, componentes de vento e candidatas descartadas, rotulada `APP_RULE`.
+
+R03 §Q07 propunha outros limiares (vento calmo abaixo de 3 kt; troca com 5 kt de diferença). Este documento segue o R04, que é o dono da regra operacional; a divergência fica na pendência P07-05.
+
+#### 3.9.2 Estacionamento
+
+- **Identificação** do estacionamento do jogador: dentro de `RADIUS` do `TAXI_PARKING` mais próximo, com proa a ±20° de `HEADING` (3.7.4).
+- **Atribuição** na chegada (`ParkingSuggestion`): filtrar por `TYPE` (GATE_* e RAMP_*) contra a categoria da aeronave informada pelo usuário e por `RADIUS` contra a envergadura (o XML do 2020 dimensiona pelo comprimento da envergadura, R03 §Q07); descartar rótulos duplicados e órfãos (3.3.5); ordenar pela distância de táxi a partir da saída de pista prevista (usa o roteador).
+- **Companhia por gate: INDISPONÍVEL.** `airlineCodes` existe no XML, mas não aparece na lista de campos de `TAXI_PARKING` da API 2020 (R03 §Q07). O `atc_parking_codes` da própria aeronave pode, no máximo, filtrar rótulos existentes, nunca criar um gate.
+- Sem envergadura ou categoria informadas: a sugestão sai sem esse filtro e o resultado declara `sizeCheck=UNKNOWN`.
+
+#### 3.9.3 Pushback
+
+Não há ponto de pushback nos dados lidos: `pushBack` é legado "sem efeito" no XML 2020 e `teeOffset*` não está na lista da API (R03 §Q07; INDISPONÍVEL). Proposta (`PushbackGeometry`): derivar a **direção** pela geometria — eixo do estacionamento (`HEADING`) e direção da aresta `PARKING` até o primeiro nó de táxi — e entregar ao ATC Engine só a proa final e a via nomeada mais próxima, que existem nos dados ("push back approved, facing ..."). Sem aresta `PARKING` ligada, `PushbackGeometry` é `UNAVAILABLE`, e o ATC Engine não oferece pushback guiado (ATC-018).
+
+### 3.10 Localização na superfície
+
+`SurfaceLocation` é publicado (via evento e seção `surface` do Flight State, 02 §5) a cada mudança de elemento, não a cada amostra.
+
+```json
+{
+  "airportIcao": "XXXX|null",
+  "element": "RUNWAY|TAXIWAY|PARKING|APRON_UNNAMED|OFF_GRAPH|AIRBORNE|UNKNOWN",
+  "runwayId": null, "edgeId": "E:456", "viaName": "B", "parkingLabel": null,
+  "nearestHoldShort": { "nodeId": "P:88", "runwayEndText": "10", "distanceM": 48.0 },
+  "atRunwayThreshold": false,
+  "confidence": "HIGH|LOW",
+  "dataStatus": "OK|STALE_OR_UNCERTAIN|NO_GRAPH",
+  "stale": false, "origin": "SIMULATOR"
+}
+```
+
+`atRunwayThreshold` alimenta a validação "está na cabeceira" do doc 05 (ATC-107): verdadeiro quando a aeronave está dentro do retângulo da pista, a até 150 m da extremidade derivada (3.1 item 2) e alinhada a ±20° da proa da pista (valores iniciais propostos, a calibrar). `viaName` só existe se a aresta tiver nome de `TAXI_NAME` (ATC-106: "está em uma taxiway presente no cenário").
+
+### 3.11 Interfaces (PROPOSTA)
+
+Todas em `Contracts`; DTOs imutáveis; nenhuma expõe escrita no simulador.
+
+```text
+interface IAirportFacilities                     # Airport Facilities Manager
+    AirportModel?      GetActiveAirport()
+    AirportModel?      LoadAirport(icao)                          # somente leitura do banco
+    SurfaceLocation    Locate(AircraftSample)
+    RunwayInUseDecision DecideRunwayInUse(icao, AircraftTaxiProfile)
+    ParkingSuggestion  SuggestParking(icao, AircraftTaxiProfile, fromRunwayEnd)
+    PushbackGeometry   GetPushbackGeometry(parkingId)
+    LatLon             ToLatLon(icao, xyLocal)                    # quadro calibrado (3.2)
+
+interface ITaxiGraphProvider                     # Taxiway Graph Engine
+    TaxiGraph?         GetGraph(icao)
+    GraphQualityReport GetQualityReport(icao)
+
+interface ITaxiRouter
+    TaxiRouteResult    Plan(TaxiRequest)                          # função pura (3.5)
+
+interface ITaxiInstructionBuilder
+    TaxiInstruction    Build(TaxiRouteResult, progressive: bool)  # 3.6, 3.8
+
+interface ITaxiProgressMonitor
+    void               Activate(routeId, MonitorContext)          # chamado pelo ATC Engine (D07-07)
+    void               UpdateContext(MonitorContext)              # nova autorização, nova stateVersion
+    void               Deactivate(reason)
+
+# internas ao módulo (não em Contracts)
+interface IGraphCalibrator   -> CalibrationResult Calibrate(TaxiGraphInputs, AirportModel)   # 3.2
+interface IGraphValidator    -> GraphQualityReport Validate(TaxiGraph)                       # 3.4.1
+```
+
+```json
+{
+  "TaxiRequest": {
+    "requestId": "uuid", "stateVersion": 1842, "airportIcao": "XXXX",
+    "from": { "kind": "POSITION|NODE|PARKING", "value": "..." },
+    "target": { "kind": "HOLD_SHORT|PARKING|NODE", "value": "10|C22|P:88" },
+    "allowRunwayCrossings": ["R:04/22"],
+    "aircraft": { "weightLb": 0.0, "wingspanM": null, "lengthM": null, "category": null, "source": "SIMULATOR|USER" },
+    "alternatives": 0, "progressive": false
+  },
+  "TaxiRouteResult": {
+    "requestId": "uuid", "status": "FOUND|NO_ROUTE",
+    "errorCode": "APT_NO_ROUTE|null", "routeId": "r-17",
+    "edges": ["E:1", "E:2"], "totalLengthM": 0.0,
+    "costBreakdown": { "lengthM": 0.0, "turns": 0.0, "nameChanges": 0.0, "unnamed": 0.0 },
+    "runwaySegments": [ { "runwayId": "R:04/22", "kind": "CROSS|USE_RUNWAY", "holdShorts": ["P:50", "P:51"] } ],
+    "requiredCrossings": [], "reachable": [],
+    "degradation": ["DEGRADED_UNNAMED"], "weightCheck": "OK|PARTIAL", "widthCheck": "OFF|OK|PARTIAL",
+    "alternativesFound": [], "origin": "SIMULATOR"
+  },
+  "MonitorContext": {
+    "stateVersion": 1842, "mode": "PUSHBACK|TAXI|HOLD|LINEUP|DONE",
+    "clearedHoldShorts": ["P:50"], "clearedRunways": ["R:04/22"], "noseMarginM": 0.0
+  }
+}
+```
+
+### 3.12 Eventos
+
+Envelope comum de 02 §4. Eventos derivados de amostra do simulador levam `stateVersion: null`, exceto os que dependem de autorização (marcados com *), que levam a `stateVersion` do `MonitorContext`.
+
+| Evento | Publicado por | Payload principal | Consumidores |
+|---|---|---|---|
+| `AirportModelLoaded` / `AirportModelUnavailable` | Airport Facilities Manager | ICAO, `dataStatus`, código de erro | Taxiway Graph Engine, Flight Session Manager, UI |
+| `SurfaceElementChanged` | Airport Facilities Manager | `SurfaceLocation` | Flight Session Manager (seção `surface`), ATC Engine |
+| `TaxiGraphBuilt` | Taxiway Graph Engine | `graphId`, nível do grafo, resumo do `GraphQualityReport` | ATC Engine, UI |
+| `TaxiRoutePlanned` / `TaxiRouteRejected` | Taxiway Graph Engine | `TaxiRouteResult` | ATC Engine |
+| `TaxiLegApproached` / `TaxiLegCompleted` | Taxiway Graph Engine | `routeId`, índice da perna | ATC Engine (progressive) |
+| `TaxiOffRouteDetected` / `TaxiWrongTurnDetected` | Taxiway Graph Engine | aresta atual, distância à rota, aresta de saída provável | ATC Engine, PM Agent (via estado) |
+| `TaxiStopDetected` / `TaxiStuckDetected` | Taxiway Graph Engine | posição, duração | ATC Engine |
+| `HoldShortApproached` / `HoldShortReached` | Taxiway Graph Engine | nó, pista, distância | ATC Engine, PM Agent |
+| `HoldShortCrossed`* | Taxiway Graph Engine | nó, pista, `cleared` | ATC Engine |
+| `RunwayEntered` / `RunwayExited` | Taxiway Graph Engine | pista, extremidade mais próxima | ATC Engine (alinhamento, saída de pista) |
+| `RunwayIncursionDetected`* | Taxiway Graph Engine | pista, tempo dentro | ATC Engine, UI (alerta) |
+| `TaxiDestinationReached` | Taxiway Graph Engine | destino | ATC Engine |
+| `TaxiRelocalized` | Taxiway Graph Engine | motivo (salto, pausa, intervalo) | ATC Engine |
+| `TaxiMonitorDeactivated` | Taxiway Graph Engine | motivo (`CLEARED_OFF`, `ARRIVED`, `CANCELLED`, `FAULT`) | ATC Engine, UI |
+
+Nenhum destes eventos é instrução: o ATC Engine decide se e o que transmitir (ADR-0003). Nenhum evento é publicado por outro módulo (02 §4).
+
+### 3.13 Códigos de erro (`APT_`)
+
+| Código | Significado |
+|---|---|
+| `APT_AIRPORT_NOT_FOUND` | aeroporto ausente no banco operacional |
+| `APT_COORD_CALIBRATION_FAILED` | nenhuma hipótese de quadro passa nos critérios (3.2) |
+| `APT_CALIBRATION_AMBIGUOUS` | mais de uma hipótese plausível (3.2) |
+| `APT_SAMPLE_INVALID` | amostra de posição inválida, descartada |
+| `APT_GRAPH_EMPTY` | sem dados de táxi (`NO_GRAPH`) |
+| `APT_GRAPH_INCONSISTENT` | inconsistência estrutural fatal no grafo (3.3.2) |
+| `APT_DATA_STALE_OR_UNCERTAIN` | banco desatualizado, proveniência incerta ou quadro não aprovado |
+| `APT_ORIGIN_NOT_ON_GRAPH` | origem fora do raio de busca do grafo |
+| `APT_TARGET_NOT_FOUND` | destino inexistente nos dados |
+| `APT_PARKING_AMBIGUOUS` | rótulo de estacionamento duplicado |
+| `APT_NO_ROUTE` | nenhum caminho nos dados, mesmo com cruzamentos |
+| `APT_RUNWAY_CROSSING_NOT_ALLOWED` | rota exige cruzamento não autorizado (lista em `requiredCrossings`) |
+| `APT_HOLDSHORT_NOT_DERIVABLE` | pista alvo sem hold short derivável |
+| `APT_ROUTE_DEGRADED` | rota com trechos sem nome relevantes |
+
+## 4. Diagramas
+
+### 4.1 Fluxo de táxi
+
+```mermaid
+flowchart TD
+    A[Pedido de táxi do piloto] --> B[ATC Engine monta TaxiRequest]
+    B --> C{Grafo do aeroporto: nível}
+    C -- NO_GRAPH ou STALE_OR_UNCERTAIN --> X[ATC Engine declara indisponibilidade ou pede confirmação]
+    C -- OK --> D[Roteador: Dijkstra sem cruzamentos]
+    D -- rota --> E[Instruction Builder: vias, hold short, cruzamentos]
+    D -- sem rota --> F[Replaneja só para descobrir cruzamentos]
+    F -- exige cruzamento --> G[ATC Engine decide autorizar cruzamento]
+    G -- autoriza --> D
+    G -- não autoriza --> X
+    F -- sem rota --> X
+    E --> H[ATC Agent redige; Validator confere vias contra slots]
+    H --> I[Transmissão + cotejamento do piloto]
+    I --> J[ATC Engine ativa o monitor]
+    J --> K{Amostra 4 Hz}
+    K -- na rota --> L[Progresso / próxima perna]
+    K -- desvio ou curva errada --> M[Evento; ATC Engine corrige ou replaneja]
+    K -- hold short cruzado sem autorização --> N[Alerta imediato]
+    K -- destino alcançado --> O[Monitor desativado]
+    L --> K
+    M --> D
+```
+
+### 4.2 Sequência: táxi até o hold short com cruzamento de pista
+
+```mermaid
+sequenceDiagram
+    participant P as Piloto
+    participant FSM as Flight Session Manager
+    participant ENG as ATC Engine
+    participant TGE as Taxiway Graph Engine
+    participant AG as ATC Agent + Validator
+    P->>FSM: "request taxi"
+    FSM->>ENG: intenção RequestTaxi + Flight State
+    ENG->>TGE: Plan(TaxiRequest, allowRunwayCrossings = [])
+    TGE-->>ENG: NoRoute(APT_RUNWAY_CROSSING_NOT_ALLOWED, requiredCrossings=[04/22])
+    ENG->>ENG: decide autorizar o cruzamento (regras e tráfego)
+    ENG->>TGE: Plan(TaxiRequest, allowRunwayCrossings = [04/22])
+    TGE-->>ENG: TaxiRouteResult + TaxiInstruction (vias A, B; cross 04/22; hold short 10)
+    ENG->>AG: ação IssueTaxi + slots
+    AG-->>FSM: transmissão validada
+    FSM-->>P: "taxi to holding point runway one zero via alpha bravo, cross runway zero four..."
+    P->>FSM: readback
+    FSM->>ENG: readback conferido
+    ENG->>TGE: Activate(routeId, MonitorContext)
+    TGE-->>ENG: HoldShortReached(10)
+    ENG-->>FSM: aguarda contato com a Torre (handoff, doc 06)
+```
+
+## 5. Critérios de aceitação
+
+| Funcionalidade | Critério | IDs |
+|---|---|---|
+| Modelo do aeroporto | Para um aeroporto de fixture, o modelo tem exatamente as pistas, cabeceiras derivadas, estacionamentos e pontos do banco; campo ausente aparece com estado, nunca com valor padrão | DATA-001, DATA-002, SIM-040 a SIM-043, SIM-050, SIM-051 |
+| Grafo | Nós e arestas correspondem 1:1 às linhas do banco (menos as `DROPPED`, listadas no relatório); nenhuma aresta sem origem | TAXI-001 a TAXI-011, SIM-045 a SIM-047, DATA-034, DATA-035 |
+| Hold short | Em fixture com hold short adjacente a uma pista, o vínculo sai `HIGH`; com duas pistas candidatas, `AMBIGUOUS` e fora de instrução | TAXI-006, TAXI-010, SIM-048, SIM-049 |
+| Validador e degradação | Cada um dos cinco níveis é produzido por uma fixture própria e leva ao comportamento da tabela 3.4.2; nenhuma via inexistente aparece em instrução | NFR-025, TAXI-021, TAXI-022, TAXI-031, TAXI-032 |
+| Roteador | Em fixture com rota óbvia, a rota encontrada é a de menor custo; cruzamento de pista nunca aparece sem estar em `allowRunwayCrossings`; peso acima do limite exclui a aresta | TAXI-012 a TAXI-014, TAXI-023 a TAXI-027, ATC-023 |
+| Instrução | `vias` contém só nomes de `TAXI_NAME`; trecho sem nome nunca vira nome; destino hold short termina com a extremidade em uso | TAXI-015, TAXI-021, TAXI-030, ATC-019 a ATC-022, ATC-024 |
+| Monitor | Em reprodução de trajetória sintética: cruzar a linha entre duas amostras gera `HoldShortCrossed`; desvio de 3 s gera `TaxiOffRouteDetected` uma única vez; teleporte gera `TaxiRelocalized` sem alarme | TAXI-016 a TAXI-019, SIM-023 |
+| Progressive | Rota `DEGRADED_UNNAMED` em modo progressivo libera no máximo 2 pernas à frente, na distância D_aviso | TAXI-020 |
+| Pista em uso e estacionamento | Com vento de fixture, a escolha segue 3.9.1 e registra a razão; sem vento, `WIND_UNAVAILABLE` e desempate; nenhum gate é atribuído por companhia | ATC-018, ATC-025, ATC-060, TAXI-024 |
+| Localização | `atRunwayThreshold` e `viaName` corretos em fixture; `viaName` nulo em aresta sem nome | ATC-106, ATC-107, SIM-023 |
+| Isolamento | Teste de dependências: nenhum dos dois módulos referencia Optional Charts Manager, SimConnect Bridge ou `ISimConnectCommandSink` | TAXI-028, TAXI-029, DATA-002 |
+
+Todos os testes acima rodam com aeroportos sintéticos gerados por código (`tests/fixtures/`), nunca com dados extraídos de uma instalação real (CLAUDE.md).
+
+## 6. Itens a validar no simulador real
+
+| ID | Item | Fase |
+|---|---|---|
+| V-01 | Sinal e eixos de `BIAS_X`/`BIAS_Z`; qual das oito hipóteses vale (Q-15) | 1 |
+| V-02 | Se `START`/`END` de `TAXI_PATH` indexam um espaço único de pontos e estacionamentos ou arrays separados; extremo de estacionamento nos caminhos `PARKING` (Q-15) | 1 |
+| V-03 | Semântica de `ORIENTATION` dos hold shorts | 1 |
+| V-04 | Significado de `WIDTH` e `WEIGHT` iguais a zero; unidade de `LEFT/RIGHT_HALF_WIDTH` | 1 |
+| V-05 | Tipos de caminho presentes nos dados reais (`PATH`, `PAINTEDLINE`...) e se devem ser roteáveis | 2 |
+| V-06 | Se hold shorts aparecem a mais de um salto da aresta de pista | 2 |
+| V-07 | Se `RUNWAY.HEADING` é verdadeira ou magnética; precisão das cabeceiras derivadas | 1 |
+| V-08 | Se o valor 3 de `TAXI_POINT.TYPE` aparece | 2 |
+| V-09 | Se Facilities devolve os dados de táxi do addon ativo (Q-14) | 2 |
+| V-10 | Limiares de corredor, histerese, desvio e parada, com voos reais em aeroportos padrão e de terceiros | 4 |
+| V-11 | Ponto de referência da posição em relação ao nariz; margem de nariz | 4 |
+| V-12 | Taxa real de 4 Hz no solo e latência de entrega das amostras (doc 03 T3) | 1 |
+| V-13 | Pesos da função de custo e limiar de `unnamedEdgeRatio` para recusar o táxi guiado | 4 |
+| V-14 | Regra de pista em uso contra o vento lido e contra o que o ATC nativo anuncia | 3 |
+| V-15 | Presença de `SUFFIX` e jetways; adequação de `TYPE`/`RADIUS` à atribuição de estacionamento | 4 |
+
+## 7. Riscos e incertezas herdados
+
+- **Grafo incompleto** se `RequestFacilitiesList`/`RequestFacilityData` forem instáveis (R02; Q-14) — EXPERIMENTAL.
+- **Qualidade variável** de dados de táxi em cenários de terceiros; só dois defeitos reais documentados (largura acima de 1.000 ft no EDDM, 2020; rótulos duplicados no LKPR, 2024; R03 §Q02) — COMPROVADO para esses casos, POSSÍVEL para o resto.
+- **Nenhum projeto público** demonstra roteamento de táxi por SimConnect no MSFS 2020; o padrão só está provado no 2024 (`mrlm-net`, R03 §Q08).
+- **Falsos positivos** do monitor (paradas e desvios), mitigados por histerese e por margens configuráveis; nenhum limiar foi validado (R03 §6).
+- **Sem envergadura** na fonte (doc 03): restrição de largura desligada e margem de nariz desconhecida até o usuário informar.
+- **Fraseologia FAA** do progressive taxi lida só por resumo de busca (R03 §6).
+- **Comparação 2020 × 2024** campo a campo não foi feita (R03 §6): nada do 2024 é assumido aqui.
+
+## 8. Pendências para o arquiteto-chefe
+
+| ID | Pendência |
+|---|---|
+| P07-01 | Quem grava a calibração (`taxi_calibration`, `taxi_geo`) e o `GraphQualityReport` no banco: proposta, o pipeline de extração (doc 04) chama `IGraphCalibrator`/`IGraphValidator` depois da extração quente e grava pelo Simulator Database Manager (doc 13); em voo, o banco continua somente leitura. Alinhar com os docs 04 e 13 |
+| P07-02 | `IClearanceView` (leitura imutável das autorizações) é citado aqui como interface do doc 05 §3.11; o doc 05 precisa defini-la |
+| P07-03 | D07-07: o ATC Engine chama `Activate`/`Deactivate` do monitor diretamente (interface), e o monitor responde só por eventos. É chamada entre módulos via `Contracts`, compatível com 02 §3; confirmar com o doc 05 |
+| P07-04 | Métodos de `ISimulatorDatabase` usados aqui (`GetAirport`, `GetRunways`, `GetTaxiGraphInputs`, `FindNearestAirports`) vêm do R09 §4.5; o doc 13 fixa os nomes |
+| P07-05 | Divergência na regra de pista em uso entre R04 §Q08 (adotada: 5 kt, desempates, histerese de 10 min) e R03 §Q07 (calmo abaixo de 3 kt, troca com diferença de 5 kt). Confirmar a regra no doc 05 |
+| P07-06 | Campos da seção `surface` do Flight State (02 §5): este documento propõe `SurfaceLocation` (3.10) como conteúdo; confirmar |
+
+### 8.1 Resolução do arquiteto-chefe (2026-12-10)
+
+- P07-01: aceito; vira requisito de interface para os docs 04 e 13.
+- P07-02, P07-03, P07-05: repassados ao doc 05 (em redação), que deve definir `IClearanceView`, a chamada ao monitor e a regra de pista em uso (R04 §Q08).
+- P07-04: repassado ao doc 13.
+- P07-06: aceito; `SurfaceLocation` é o conteúdo da seção `surface`.
+
+## 9. Cobertura dos requisitos
+
+| ID | Título (matriz) | Onde | Situação |
+|---|---|---|---|
+| NFR-025 | Dados ausentes ou inconsistentes no cenário | 3.4 | coberto |
+| SIM-023 | Posição relativa às instalações | 3.7, 3.10 | coberto (cálculo; dados de entrada no doc 03) |
+| SIM-040 a SIM-043 | Facilities, aeroportos, pistas, cabeceiras | 3.1 | coberto (cabeceira derivada, V-07) |
+| SIM-045 a SIM-049 | Pontos, caminhos, nomes, pontos de espera, hold short | 3.3 | coberto; hold short derivado (V-03, V-06) |
+| SIM-050, SIM-051 | Estacionamentos, gates | 3.3.5, 3.9.2 | coberto; companhia por gate INDISPONÍVEL |
+| DATA-001, DATA-002 | Aeroporto ativo; sem aeroporto genérico da internet | 3.1, 5 | coberto |
+| DATA-034, DATA-035 | Táxi e estacionamentos no banco | 3.3 | coberto (esquema no doc 13) |
+| ATC-018 | Ground: pushback | 3.9.3 | parcial: só direção derivada; ponto de pushback INDISPONÍVEL |
+| ATC-019 a ATC-024 | Ground: táxi, circulação, taxiways, hold short, travessia, pontos de espera | 3.5, 3.6 | coberto (fatos); decisão e fraseologia no doc 05 |
+| ATC-025, ATC-060 | Estacionamento; condução ao estacionamento final | 3.9.2, 3.7.4 | coberto |
+| ATC-106, ATC-107 | Validação: taxiway presente; na cabeceira | 3.10 | coberto |
+| TAXI-001 a TAXI-011 | Estrutura, grafo, nós, segmentos, interseções, hold short, pistas, estacionamentos, gates, entradas/saídas, fechados | 3.3 | coberto; fechado = só `CLOSED` nos dados |
+| TAXI-012 a TAXI-015 | Algoritmo, posição e destino, rota válida, instrução | 3.5, 3.6 | coberto |
+| TAXI-016 a TAXI-019 | Progresso, taxiway errada, parada, ultrapassagem | 3.7 | coberto; limiares a calibrar (V-10, V-11) |
+| TAXI-020 | Progressive taxi | 3.8 | coberto |
+| TAXI-021, TAXI-022 | Sem identificação; dados incompletos | 3.4, 3.6 | coberto |
+| TAXI-023, TAXI-024 | Interseções complexas; múltiplas pistas | 3.5, 3.9.1 | coberto |
+| TAXI-025, TAXI-026 | Aeronaves grandes; largura e peso | 3.5.4 | parcial: largura desligada sem envergadura e fator calibrado |
+| TAXI-027 | Vias fechadas | 3.3 | coberto só para `CLOSED` nos dados; fechamento operacional INDISPONÍVEL |
+| TAXI-028, TAXI-029 | Cenários de terceiros; divergência cenário × cartas | 3.4, 5 | coberto (cartas nunca lidas, ADR-0002) |
+| TAXI-030 a TAXI-032 | Orientação pelo grafo; não inventar vias; indisponível, alternativa ou recusa | 3.4.2, 3.6 | coberto |
