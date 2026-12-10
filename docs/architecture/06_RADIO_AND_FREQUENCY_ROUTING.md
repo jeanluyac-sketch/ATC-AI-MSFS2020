@@ -208,3 +208,155 @@ Não há API para desligar o ATC nativo; relatos dizem que ele e o copiloto IA d
 Enquanto o item (2) não for validado, uma mudança sem comando do aplicativo nem proposta do PM é classificada como "do usuário" com `confidence=Low`, e só gera aviso quando acontece junto de indício do ATC nativo (`ATC *` em `GRP_DIAG`, doc 03), para não acusar o próprio usuário de "mudança não comandada".
 
 **Checklist** (primeira utilização e depois de cada `ObservedConflict`): itens e estados do doc 03 §3.13; exibido pela UI (doc 14); o produto assume que o usuário desligou o ATC nativo e verifica.
+
+### 3.9 Interfaces (PROPOSTA)
+
+```text
+interface IRadioStateView                         # Radio Frequency Manager
+    RadioDomainState Get(radioIndex)              # 3.1
+    int?             TransmitRadio()              # índice do rádio transmissor válido, ou nulo
+    string?          Squawk()
+
+interface IAirspaceZoneProvider                   # Radio Frequency Manager (consumido pelo doc 05)
+    AirspaceZone     Current()
+    AirspaceZone     At(lat, lon, altFt, onGround)
+
+interface IStationDirectory                       # ATC Station Resolver (consumido pelo doc 05)
+    Station[]        ByAirport(icao)
+    Station[]        ByRole(icao, role)
+    Station[]        ByFrequency(channelHz, toleranceHz)
+    Station?         NearestCenter(lat, lon, altFt)
+
+interface IAtcStationResolver
+    StationResolution Resolve(radioIndex)
+    StationResolution ResolveTransmitRadio()
+    void              ApplyUserChoice(radioIndex, stationId)   # 3.5
+```
+
+```json
+{
+  "StationResolution": {
+    "radioIndex": 1, "channelHz": 121900000,
+    "status": "RESOLVED|AMBIGUOUS|UNKNOWN",
+    "station": { "stationId": "XXXX:GROUND:121900000", "role": "GROUND", "name": "XXXX Ground" },
+    "candidates": [ { "stationId": "…", "score": 0 } ],
+    "confidence": "HIGH|MEDIUM|LOW|USER",
+    "reason": "RADIO_NOT_RECEIVING|FREQUENCY_INVALID|NO_STATION_IN_RANGE|NO_DATABASE|LOW_MARGIN|null",
+    "reasons": ["SIM_IDENT_MATCH", "EXPECTED_HANDOFF_TARGET"],
+    "origin": "SIMULATOR"
+  }
+}
+```
+
+### 3.10 Eventos
+
+| Evento | Publicador | Payload | Consumidores |
+|---|---|---|---|
+| `RadioFrequencyChanged` | Radio Frequency Manager | rádio, Hz anterior e novo, `commanded`, `confidence` | Resolver, Flight Session Manager, ATC Engine, PM |
+| `StandbyFrequencyChanged` | Radio Frequency Manager | rádio, Hz | Flight Session Manager, PM |
+| `TransmitRadioChanged` | Radio Frequency Manager | rádio anterior e novo | Resolver, Flight Session Manager |
+| `RadioStatusChanged` | Radio Frequency Manager | rádio, estado | Resolver, Flight Session Manager, UI |
+| `SquawkChanged` | Radio Frequency Manager | código, `commanded` | ATC Engine (7700/7600), Flight Session Manager |
+| `UncommandedRadioChangeDetected` | Radio Frequency Manager | rádio, antes, depois, indícios | Flight Session Manager (alerta), UI, PM |
+| `AirspaceZoneChanged` | Radio Frequency Manager | `AirspaceZone` | ATC Engine, Flight Session Manager |
+| `StationResolved` | ATC Station Resolver | `StationResolution` | Flight Session Manager, ATC Engine, PM, UI |
+| `FrequencyUnresolved` | ATC Station Resolver | rádio, Hz, motivo | idem |
+| `FrequencyAmbiguous` | ATC Station Resolver | rádio, candidatas | idem |
+| `StationDisambiguatedByUser` | ATC Station Resolver | rádio, estação escolhida | idem |
+
+Eventos derivados de amostra levam `stateVersion: null`; `StationResolved` leva a versão do Flight State em que o handoff esperado foi lido (02 §4).
+
+### 3.11 Códigos de erro (`RAD_`)
+
+| Código | Significado |
+|---|---|
+| `RAD_RADIO_NOT_AVAILABLE` | rádio inexistente, sem energia ou com falha |
+| `RAD_NO_TRANSMITTER` | nenhum rádio transmissor válido selecionado |
+| `RAD_FREQUENCY_OUT_OF_BAND` | frequência fora de 118,000–136,975 MHz |
+| `RAD_CHANNEL_UNVALIDATED` | canal de 8,33 kHz sem leitura validada |
+| `RAD_NO_DATABASE` | banco operacional ausente |
+| `RAD_NO_STATION_IN_RANGE` | nenhuma estação dos dados no alcance |
+| `RAD_AMBIGUOUS` | mais de uma estação plausível |
+| `RAD_UNCOMMANDED_CHANGE` | mudança de rádio ou transponder sem comando conhecido |
+
+## 4. Diagramas
+
+### 4.1 Handoff do ponto de vista do rádio
+
+```mermaid
+sequenceDiagram
+    participant ENG as ATC Engine
+    participant P as Piloto ou PM
+    participant RFM as Radio Frequency Manager
+    participant RES as ATC Station Resolver
+    participant FSM as Flight Session Manager
+    ENG->>P: "contact Tower one one eight decimal seven" (frequência dos dados)
+    P->>ENG: cotejamento (frequência conferida, doc 05 §9)
+    P->>RFM: troca do COM ativo no cockpit
+    RFM->>RFM: RadioSampleReceived → mudança do usuário
+    RFM-->>FSM: RadioFrequencyChanged(commanded=false)
+    FSM->>RES: Resolve(rádio transmissor)
+    RES-->>FSM: StationResolved(Tower, HIGH, motivo EXPECTED_HANDOFF_TARGET)
+    FSM->>ENG: evento aplicado
+    ENG-->>FSM: controlador anterior Released; Tower aguarda chamada inicial
+    P->>FSM: "Tower, N123AB, holding short runway two seven"
+    FSM->>ENG: turno com a Tower (doc 05 §10)
+```
+
+## 5. Critérios de aceitação
+
+| Funcionalidade | Critério | IDs |
+|---|---|---|
+| Estado do rádio | Para amostras sintéticas, ativa, espera, transmissor e aptidão saem conforme 3.1, inclusive transmissor inválido | SIM-025, SIM-027 a SIM-036, SIM-039 |
+| Canais | Frequências de 25 kHz e 8,33 kHz de teste normalizam para o canal esperado; leitura não validada marca `Low` | SIM-028, SIM-037 |
+| Resolução | Fixtures com estação única, frequência reutilizada em dois aeroportos, estação fora de alcance e confirmação do simulador produzem `RESOLVED`, `AMBIGUOUS`, `UNKNOWN` e `RESOLVED` com `SIM_IDENT_MATCH`, respectivamente | FR-005, ATC-004 a ATC-007, SIM-030 a SIM-033, SIM-044 |
+| Sem invenção | Nenhuma `Station` existe sem linha correspondente no banco; delegação aparece como `DELEGATED` | ATC-003, ATC-004 |
+| Handoff | Os seis casos da tabela de 3.6 produzem os eventos indicados | ATC-002, ATC-015, ATC-033, ATC-039, ATC-047, ATC-057, ATC-059, ATC-062, ATC-069 a ATC-073, ATC-075, ATC-076, ATC-113 |
+| Transmissão ao controlador certo | Em reprodução, toda resposta de controlador vem da estação do rádio transmissor | ATC-001, PM-022 |
+| Frequência inválida | Rádio com `status` diferente de `OK` não é resolvido e gera aviso | NFR-019 |
+| Mudança não comandada | Mudança sem comando nem ação de usuário, com indício do ATC nativo, gera `UncommandedRadioChangeDetected` e nada é revertido | SIM-038 |
+
+## 6. Itens a validar no simulador real
+
+| ID | Item | Fase |
+|---|---|---|
+| V06-01 | Leitura de canais de 8,33 kHz em Hz e em BCD16 (doc 03 T4) e a tabela de canais | 1 |
+| V06-02 | Relação entre `COM TRANSMIT` e `PILOT TRANSMITTER TYPE` em aeronaves padrão e de terceiros | 1 |
+| V06-03 | Pesos e limiares da resolução com aeroportos reais e frequências reutilizadas | 3 |
+| V06-04 | Comportamento de `COM ACTIVE FREQ IDENT/TYPE/LATLONALT` para estações CENTER e não aeroportuárias | 1 |
+| V06-05 | Observação passiva de eventos de rádio do simulador para reconhecer ação do usuário | 1 |
+| V06-06 | Se o ATC nativo muda COM/transponder com as opções do checklist desligadas | 1 |
+| V06-07 | Alcances por papel e a heurística de `NAME` em aeroportos de vários países | 3, 5 |
+
+## 7. Riscos e incertezas herdados
+
+- **Center esparso:** sem tipo no SimVar e só como filho de aeroporto nos dados (R04 §1 item 1); trechos em rota sem controlador (ADR-0010).
+- **8,33 kHz:** leitura e escrita incertas (doc 03 D03-03; EXPERIMENTAL).
+- **Aeronaves de terceiros** podem não refletir o rádio nos SimVars padrão (relato, R01 §Q04).
+- **ATC nativo** pode alterar o rádio sem aviso (relato, R01 §Q11); detector depende de V06-05.
+- **Excesso de silêncio** quando a resolução dá `AMBIGUOUS`/`UNKNOWN`; mitigado por aviso do PM/UI e escolha do usuário.
+
+## 8. Pendências para o arquiteto-chefe
+
+| ID | Pendência | Resolução (2026-12-10) |
+|---|---|---|
+| P06-01 | `IAirspaceZoneProvider` fica no Radio Frequency Manager (dono da posição de rádio e alcance) em vez de módulo próprio | Aceito; evita módulo novo (Ponytail) |
+| P06-02 | Tabela de canais de 8,33 kHz não lida em fonte oficial | Item de implementação com teste (V06-01) |
+| P06-03 | Regra de classificação "do usuário" com `confidence=Low` enquanto V06-05 não for validado | Aceito: evita falso alarme contra o próprio usuário |
+| P06-04 | `RadioSampleReceived` (doc 03) é o único insumo bruto; nomes de eventos de domínio definidos aqui | Aceito; o doc 03 já remete a este documento (doc 03 P03-07 resolvida) |
+
+## 9. Cobertura dos requisitos
+
+| IDs | Tema | Onde | Situação |
+|---|---|---|---|
+| FR-005 | Estação da frequência selecionada | 3.3, 3.4 | coberto |
+| NFR-019 | Frequência inválida | 2.1, 3.4 | coberto |
+| SIM-025, SIM-027 a SIM-037 | Estado e SimVars dos rádios | 3.1, 3.2 (leitura bruta no doc 03) | coberto; 8,33 kHz e `COM TRANSMIT` a validar |
+| SIM-038 | Detecção de troca no cockpit | 3.6, 3.8 | coberto; distinção usuário × não comandada parcial até V06-05 |
+| SIM-039 | Ativa, espera, transmissor, apto a receber | 3.1 | coberto |
+| SIM-044 | Frequências do aeroporto | 3.3 | coberto |
+| ATC-001 a ATC-007 | Comunicação dirigida, handoff, sem frequência arbitrária, associação, reutilização, critérios, incerteza | 1.1, 3.4 a 3.6 | coberto |
+| ATC-015, ATC-033, ATC-039, ATC-047, ATC-057, ATC-059 | Frequências de transferência | 3.3, 3.6 (decisão no doc 05) | coberto; ATC-047 limitado a Center presente nos dados |
+| ATC-062, ATC-069 a ATC-073, ATC-075, ATC-076 | Responsabilidade e handoff por frequência | 3.6, 3.7 (com doc 05 §5) | coberto |
+| ATC-113 | Validação: frequência correta | 3.4, 3.6 | coberto |
+| PM-022 | PM respeita a frequência selecionada | 3.1 (rádio transmissor) | coberto (com doc 08) |

@@ -24,7 +24,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 1 | `docs/architecture/03_SIMCONNECT_INTEGRATION.md` | C3 | concluído (commit 624060e) |
 | 2 | `docs/architecture/04_SIMULATOR_DATA_EXTRACTION.md` | C3 | concluído (commit 624060e) |
 | 3 | `docs/architecture/05_ATC_ENGINE.md` | C1 | concluído (ver git log) |
-| 4 | `docs/architecture/06_RADIO_AND_FREQUENCY_ROUTING.md` | C1 | pendente |
+| 4 | `docs/architecture/06_RADIO_AND_FREQUENCY_ROUTING.md` | C1 | concluído (ver git log) |
 | 5 | `docs/architecture/07_AIRPORT_AND_TAXIWAY_ENGINE.md` | C4 | concluído (ver git log) |
 | 6 | `docs/architecture/08_AI_AGENT_ARCHITECTURE.md` | C2 | em andamento (parcial: cabeçalho commitado; arquiteto-chefe completa) |
 | 7 | `docs/architecture/09_AI_PROVIDER_INTEGRATION.md` | C2 | pendente |
