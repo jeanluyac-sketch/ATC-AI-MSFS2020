@@ -524,7 +524,7 @@ Um gabarito por par (ação, perfil), versionado com o código. Campos: `templat
 | `CorrectReadback` | "{callsign}, negative, {itemCorrect}" |
 | `SayAgain` | "{callsign}, say again" |
 
-Os gabaritos FAA-EN e DECEA-PT seguem o mesmo esquema com a ordem e os termos do perfil. **As diferenças regionais detalhadas** (por exemplo, leitura de frequências e de níveis) vêm de R04 §2 Q05, que só leu as publicações FAA e DECEA por trechos de busca (portais com HTTP 403); cada gabarito FAA-EN e DECEA-PT precisa ser conferido contra a edição vigente antes da Fase 3 (V-05.4).
+Os gabaritos FAA-EN e DECEA-PT seguem o mesmo esquema com a ordem e os termos do perfil. **As diferenças regionais detalhadas** (por exemplo, leitura de frequências e de níveis) vêm de R04 §2 Q05, que só leu as publicações FAA e DECEA por trechos de busca (portais com HTTP 403); cada gabarito FAA-EN e DECEA-PT precisa ser conferido contra a edição vigente antes da Fase 3 (V05-04).
 
 ### 11.3 Leitura de números e indicativos
 
@@ -569,3 +569,200 @@ A amostra atual da aeronave, quando ela está na pista ou na final curta.
 - **Informação de tráfego:** posição relativa (relógio e distância), tipo e altitude, quando o tráfego estiver a menos de 5 NM e 1.000 ft (valores iniciais propostos, a calibrar).
 - **Tráfego nativo não é instruído:** o motor não emite autorizações para aeronaves que o aplicativo não criou (ADR-0019 item 1); quanto ao tráfego injetado, o motor também só informa, porque o movimento é do injetor.
 - **Multiplayer:** não confiável (ADR-0019); não bloqueia pista por si só, apenas gera informação de tráfego marcada como de baixa confiança.
+
+## 14. Situações excepcionais (master prompt §13)
+
+Detecção, comportamento e recuperação; base R04 §2 (tabela de situações) e R10 §2 Q07. Os módulos donos de cada falha (03, 06, 09, 10, 13) detectam; o motor e o Flight Session Manager reagem como abaixo.
+
+| # | Situação | Detecção | Comportamento | Recuperação |
+|---|---|---|---|---|
+| 1 | Perda de conexão com o SimConnect | `SimConnectionStateChanged` para estado desconectado (doc 03) | Motor congelado: nenhuma transmissão nova, nenhuma autorização sem telemetria; controladores suspensos; aviso na UI | Reconexão automática (doc 03); ao voltar, ressincronização (item 11) antes de retomar |
+| 2 | Perda de internet | `AiOfflineModeChanged` e indisponibilidade dos provedores de nuvem (docs 09, 10) | Contingência: NLU restrita e gabaritos (10.5); TTS local se houver | Retorno gradual; transmissões antigas nunca são reprocessadas |
+| 3 | Falha do modelo de IA | timeout, erro ou rejeição do validador (docs 08, 09) | Gabarito da ação escolhida pelo motor; intenção não entendida → `SayAgain` | Disjuntor do provedor (doc 09) |
+| 4 | Falha de STT | erro ou baixa confiança (doc 10) | Baixa confiança → `SayAgain`; falha total → entrada por texto/menu na UI (doc 14) | Teste periódico do motor de STT |
+| 5 | Falha de TTS | erro (doc 10) | Transcrição do texto validado na UI e som de aviso | Teste periódico |
+| 6 | Frequência inválida | `COM STATUS` diferente de 0, frequência fora da banda, `UNKNOWN`/`AMBIGUOUS` (doc 06) | Silêncio no rádio; PM/UI avisam; handoff pendente segue 5.3 | Próxima mudança de COM |
+| 7 | Mudança inesperada de aeroporto | salto de posição maior que velocidade × Δt + margem, ou `FlightLoaded` (doc 03) | Contexto ATC encerrado, autorizações invalidadas, sessão nova (2.4); estações resolvidas de novo | Sessão nova a partir da fase inferida (3.3) |
+| 8 | Mudança de aeronave | `AircraftSwitched` (doc 03) | ATC pausado; capacidades recarregadas; indicativo e tipo reconfirmados | Retoma com o mesmo plano se a posição for coerente |
+| 9 | Reinicialização do simulador | desconexão seguida de novo `FlightLoaded` | Como 1 + 7 | Sessão nova; log da anterior preservado |
+| 10 | Desvio de rota | lateral acima de 2 NM (terminal) ou 5 NM (rota) em relação à autorização; altitude a mais de 300 ft da atribuída; `TaxiOffRouteDetected` (doc 07) — regras do aplicativo, valores iniciais propostos | `AltitudeAlert`, `RouteAlert` ou `TaxiCorrection` (6.8); nenhuma autorização nova até a resposta | Volta a `Controlling` quando o desvio cessa ou há nova autorização |
+| 11 | Perda de sincronização entre jogo e estado interno | `DesyncDetected`: fase incoerente com a telemetria (por exemplo, `TaxiOut` a 3.000 ft) ou autorização vigente impossível | `SyncState = Degraded`; fase inferida só pela telemetria; autorizações incompatíveis descartadas; controlador recalculado pela zona e pela frequência; aviso ao usuário | `ResyncCompleted`; o log registra a diferença |
+| 12 | Dados ausentes ou inconsistentes no cenário | estados de disponibilidade do banco (02 §9); `AirportModelUnavailable` (doc 07) | A ação que depende do dado fica indisponível (`ATC_SLOT_UNAVAILABLE`); sem frequência → delegação (5.4); nunca inventar (NFR-025) | Revalidação quando o banco for reconstruído (doc 04) |
+| 13 | Pacotes alterados depois da extração | `DatabaseFreshnessEvaluated` com banco possivelmente desatualizado (doc 04) | Aviso no início da sessão; dados do aeroporto atual comparados com leitura ao vivo de Facilities (doc 03); em conflito, vale a leitura ao vivo e o banco fica marcado | Reextração sob comando do usuário (doc 04) |
+
+Princípio comum: em toda situação, o sistema prefere o **silêncio com aviso** a uma transmissão sem fundamento; nenhuma recuperação reemite autorização antiga automaticamente.
+
+## 15. Contratos
+
+### 15.1 `IAtcEngine`
+
+```text
+interface IAtcEngine
+    TurnPlan       PlanTurn(FlightStateSnapshot s, PilotTransmission? t)     # 10.1 passo 3; t nulo = transmissão espontânea do motor
+    EngineDecision Apply(FlightStateSnapshot s, ActionSelection a)           # 10.1 passo 6
+    EngineDecision OnEvent(FlightStateSnapshot s, DomainEvent e)             # reação a eventos (fase, handoff, desvio, tráfego)
+    EngineDecision OnTimer(FlightStateSnapshot s, EngineTimerElapsed t)      # T1, T2, T3, ATIS
+    ActionSpec[]   GetAllowedActions(FlightStateSnapshot s, controllerId)    # para UI e diagnóstico
+```
+
+Função pura: mesmas entradas, mesma saída (ATC-103). Sem I/O; consultas só às interfaces de leitura de 2.1.
+
+### 15.2 `IPhraseologyRenderer`
+
+```text
+interface IPhraseologyRenderer
+    RenderedTransmission Render(actionId, slots, profile, language, variantSeed)
+# RenderedTransmission = { text, writtenText, tokens[ {text, slot?, origin} ], groundingSet }
+```
+
+### 15.3 Entradas do motor
+
+```json
+{
+  "PilotTransmission": {
+    "transmissionId": "uuid", "source": "PILOT|PM", "radioIndex": 1, "frequencyHz": 121900000,
+    "text": "ground, november one two three alpha bravo, request taxi",
+    "sttConfidence": "HIGH|LOW", "intent": "RequestTaxi|null",
+    "extractedSlots": { "callsign": "N123AB" }, "receivedUtc": "ISO-8601"
+  },
+  "ActionSelection": {
+    "turnId": "uuid", "stateVersion": 1842, "actionId": "IssueTaxi",
+    "transmissionText": "…", "textSource": "AI_VALIDATED|TEMPLATE", "validation": "OK|FALLBACK"
+  }
+}
+```
+
+### 15.4 `EngineDecision`
+
+```json
+{
+  "decisionId": "uuid", "basedOnStateVersion": 1842,
+  "stateDelta": { "phase": "TaxiOut", "atc": { "pendingClearance": { } } },
+  "plannedTransmissions": [ { "controllerId": "XXXX_GND", "actionId": "IssueTaxi", "text": "…", "voiceKey": "XXXX_GND" } ],
+  "events": [ { "type": "ClearanceIssued", "payload": { } } ],
+  "timers": [ { "timerId": "T1:c-55", "dueInS": 10 } ],
+  "monitorCommands": [ { "kind": "ActivateTaxiMonitor", "routeId": "r-17" } ],
+  "commandRequests": [],
+  "alerts": [], "errors": []
+}
+```
+
+`monitorCommands` são executados pelo Flight Session Manager depois de aplicar o `stateDelta`, chamando `ITaxiProgressMonitor.Activate/Deactivate` (doc 07 §3.11). Resolve a pendência P07-03 do doc 07 sem dar ao motor efeito colateral. `commandRequests` vão ao Action Permission Layer (doc 15), nunca direto ao simulador.
+
+### 15.5 `ActionSpec`
+
+```json
+{
+  "actionId": "IssueTaxi", "roles": ["GROUND", "TOWER_DELEGATED"],
+  "preconditions": ["phase in [Parked, ClearanceDelivered, Pushback, TaxiIn]", "taxiRoute.status == FOUND"],
+  "slots": [ { "name": "taxiVias", "origin": "SIM", "critical": true },
+             { "name": "runway", "origin": "APP", "critical": true } ],
+  "requiredReadback": ["runway", "holdShort"],
+  "effects": ["phase := TaxiOut", "pendingClearance := new", "activateTaxiMonitor after readback"],
+  "templateIds": { "ICAO-EN": "tx-001", "FAA-EN": "tx-001f", "DECEA-PT": "tx-001p" }
+}
+```
+
+### 15.6 Eventos publicados (despachados pelo Flight Session Manager com `source = "ATC Engine"`)
+
+`PhaseChanged`, `ControllerStateChanged`, `ClearanceIssued`, `ClearanceAcknowledged`, `ReadbackEvaluated`, `HandoffIssued`, `HandoffCompleted`, `HandoffFailed`, `EmergencyDeclared`, `EmergencyCancelled`, `LostCommEntered`, `DesyncDetected`, `ResyncCompleted`, `AtisUpdated`. Do Flight Session Manager: `SessionStarted`, `SessionEnded`, `TurnStarted`, `TurnCompleted`, `AtcTransmissionPlanned`, `AtcTransmissionSpoken`.
+
+### 15.7 Eventos consumidos
+
+Doc 03: `SimConnectionStateChanged`, `SimSystemEventReceived` (`FlightLoaded`, `Crashed`), `AircraftStateUpdated`, `AircraftSwitched`, `FlightPlanChanged`. Doc 06: eventos de rádio e de resolução de estação (`RadioFrequencyChanged`, `StationResolved`, `FrequencyUnresolved`, `FrequencyAmbiguous`, `UncommandedRadioChangeDetected`, `SquawkChanged`). Doc 07: eventos do monitor de táxi (doc 07 §3.12). Doc 12: atualizações de tráfego. Docs 08–10: `TranscriptReady`, `TransmissionValidated`, `TransmissionRejected`, falhas de provedor, STT e TTS. Doc 04: `DatabaseFreshnessEvaluated`. Doc 15: parada de emergência.
+
+### 15.8 `IClearanceView`
+
+Leitura imutável das autorizações vigentes, para o monitor de táxi (doc 07) e o PM Agent (doc 08). Resolve a pendência P07-02.
+
+```text
+interface IClearanceView
+    bool IsHoldShortCleared(nodeId)        # cruzamento ou entrada autorizados
+    bool IsClearedOnRunway(runwayId)       # alinhar, decolar, pousar, cruzar
+    PendingClearance? Pending()
+    AssignedValues Assigned()              # altitude, rumo, velocidade, squawk, pista
+    long StateVersion()
+```
+
+### 15.9 Códigos de erro
+
+| Código | Significado |
+|---|---|
+| `ATC_PRECONDITION_FAILED` | ação sem pré-condição satisfeita |
+| `ATC_SLOT_UNAVAILABLE` | valor crítico ausente no simulador |
+| `ATC_ACTION_NOT_ALLOWED` | ação fora do papel ou do estado do controlador |
+| `ATC_TEMPLATE_MISSING` | sem gabarito para ação e perfil |
+| `ATC_RENDER_SLOT_MISSING` | gabarito com slot obrigatório ausente |
+| `ATC_PROFILE_PARAMETER_MISSING` | parâmetro regional ausente (ADR-0011) |
+| `ATC_NO_CONTROLLER` | nenhuma estação para o papel esperado, nem por delegação |
+| `ATC_ENGINE_FAULT` | exceção interna |
+| `SES_STALE_STATE` | decisão sobre versão vencida do Flight State |
+| `SES_PERSISTENCE_FAILED` | falha ao gravar a sessão |
+| `SES_EMERGENCY_STOP` | turno recusado depois da parada de emergência |
+
+## 16. Cobertura dos requisitos
+
+| IDs | Tema | Onde | Situação |
+|---|---|---|---|
+| FR-003, FR-006, FR-007 | Aeroporto e espaço aéreo atuais; múltiplos controladores; condução em todas as fases | 3, 4, 5 | coberto; espaço aéreo por zonas do aplicativo (ADR-0010) |
+| NFR-005, NFR-007, NFR-008 | Máquinas de estados; regras operacionais; dados do simulador nas decisões | 1.1, 3, 4.3, 6 | coberto |
+| NFR-010, NFR-012 | Sessão; histórico de comunicação | 2.3, 2.4, 9.3 | coberto |
+| NFR-020, NFR-023, NFR-024 | Mudança de aeroporto; desvio; dessincronização | 14 itens 7, 10, 11 | coberto |
+| SIM-052, DATA-038 | Procedimentos dos dados; ausente = indisponível | 7.2, 2.1 | coberto (ADR-0015) |
+| ATC-008, ATC-009, ATC-061 | Estações com responsabilidade própria; não um agente único; outras estações | 4 | coberto (ATIS, AWOS, Pátio, FSS, UNICOM/AFIS, CTAF) |
+| ATC-010 a ATC-016 | Clearance Delivery | 6.1, 7.1 a 7.5 | coberto; "instruções complementares" limitadas às ações do catálogo |
+| ATC-017 a ATC-025 | Ground | 6.2 (com doc 07) | coberto; pushback parcial (doc 07 §3.9.3) |
+| ATC-026 a ATC-033 | Tower | 6.3, 13 | coberto; separação (ATC-030) parcial sem P2 |
+| ATC-034 a ATC-039 | Departure | 6.4, 5.2 | coberto |
+| ATC-040 a ATC-048 | Center | 6.4, 5.1, 5.4 | **parcial**: só onde há frequência CENTER nos dados; setores por zona do aplicativo; ATC-048 (comunicação entre controladores) só como coordenação lógica interna |
+| ATC-049 a ATC-058 | Approach; Arrival × Approach | 6.4, 7.8, 13; 4.1 | coberto; ATC-055 parcial sem P2; ATC-058 resolvido pelo ADR-0013 |
+| ATC-059, ATC-060 | Ground após o pouso; condução ao estacionamento | 5.2, 6.2 | coberto (com doc 07) |
+| ATC-062 a ATC-076 | Responsabilidade, decisão, handoff, sem troca arbitrária | 5 (com doc 06) | coberto; ATC-068 por zona do aplicativo até existir ponte (ADR-0010) |
+| ATC-077 a ATC-088 | Fraseologia realista, regional, ordem, readbacks, terminologia | 11, 9 | coberto em estrutura; gabaritos FAA-EN e DECEA-PT a conferir com fontes primárias (V05-04); ATC-085 (outros idiomas) não incluído na v1 |
+| ATC-089 a ATC-100 | Compreensão das transmissões do piloto | 8, 9 | coberto (NLU no doc 08) |
+| ATC-101 a ATC-115 | Motor determinístico e validações | 6, 10, 13, 15 | coberto; ATC-111 (setor) por zona do aplicativo; ATC-114 parcial sem P2 |
+| AI-009 a AI-011 | Separação de papéis | 4.2, 6.9 | coberto |
+| TAXI-015 | Instrução de táxi transmitida | 6.2, 11 | coberto (fatos no doc 07) |
+| TRF-003 | ATC usa o tráfego | 13 | coberto |
+
+## 17. Critérios de aceitação
+
+| Funcionalidade | Critério verificável | Tipo de teste |
+|---|---|---|
+| Determinismo | Mesmo instantâneo e mesma entrada produzem a mesma `EngineDecision` em 1.000 repetições | U |
+| Fases | Cada transição da 3.1 é disparada por evento de cenário roteirizado, e nenhuma por saída de IA | U, S |
+| Papéis | Para cada papel da 4.2, nenhuma ação proibida aparece em `allowedActions` em nenhum estado (teste por propriedade) | U |
+| Invariantes | Em reprodução de voo completo, nunca há dois controladores ativos (4.4) | S |
+| Origem dos valores | Todo slot crítico de toda transmissão emitida tem origem `SIM`, `APP`, `PIL` ou `EST`, e valores `SIM` existem no banco | U, S |
+| Procedimentos | Aeroporto de fixture sem SID: a autorização não contém SID; com SID, a SID citada existe no banco | U |
+| Handoff | Cenários: troca correta, piloto não troca (lembrete em T2), frequência errada (redirecionamento), frequência desconhecida (silêncio), ambígua (silêncio + aviso) | S |
+| Delegação | Para cada linha de 5.4, fixture sem a estação produz a delegação declarada e rotulada `APP_RULE` | U |
+| Cotejamento | `COMPLETE`, `MISSING`, `WRONG` e `CALLSIGN_MISMATCH` produzidos por transcrições sintéticas; duas falhas → repetição completa | U |
+| Renderer | Cada ação do catálogo tem gabarito nos três perfis; slot ausente → `ATC_RENDER_SLOT_MISSING`; `GroundingSet` contém todo token do texto | U |
+| ATIS | Campos indisponíveis nunca aparecem no texto; letra muda nas condições de 12.2 | U |
+| Tráfego | Pista ocupada em fixture bloqueia autorizações de pista | U, S |
+| Situações excepcionais | Cada linha da seção 14 tem um cenário de injeção de falha com o comportamento descrito | S, M |
+| Sem IA | Voo completo de fixture com provedor de IA desligado usa só gabaritos e chega ao estacionamento | S |
+
+## 18. Itens a validar no simulador e riscos
+
+| ID | Item | Fase |
+|---|---|---|
+| V05-01 | Cobertura real de frequências CENTER, CPT e GCO nos dados padrão e em addons | 2 |
+| V05-02 | Limiares de detecção de fase (3.2) com voos reais | 3, 5 |
+| V05-03 | Qualidade de `AMBIENT VISIBILITY` e coerência do vento/QNH com o que o ATC nativo anuncia | 3 |
+| V05-04 | Gabaritos FAA-EN e DECEA-PT contra as edições vigentes de JO 7110.65 e das publicações DECEA (não lidas: HTTP 403) | 3 |
+| V05-05 | Pontos de transferência (5.2) e temporizadores T1–T3 com voos reais | 5 |
+| V05-06 | Heurística de `NAME` para Pátio, AFIS e sub-posições de Approach, em vários idiomas | 5 |
+
+**Riscos herdados:** Center esparso (o maior conflito entre o master prompt e o ADR-0001, R04 §1 item 1); excesso de silêncio percebido como defeito (mitigação: aviso do PM e da UI); perfis regionais vistos como "dado real" (mitigação: rótulo `APP_RULE`); latência da IA no ciclo de cotejamento (mitigação: cotejamento avaliado sem IA, 9.2); edições de fraseologia não confirmadas (R04 §6).
+
+## 19. Pendências para o arquiteto-chefe
+
+| ID | Pendência | Resolução (arquiteto-chefe, 2026-12-10) |
+|---|---|---|
+| P05-01 | `IAirspaceZoneProvider` e `IStationDirectory` são do doc 06 (Radio Frequency Manager/ATC Station Resolver); confirmar nomes | O doc 06 os define |
+| P05-02 | Eventos do motor saem em `EngineDecision.events` e são despachados pelo Flight Session Manager com `source = "ATC Engine"`: um publicador lógico, despacho depois do estado | Aceito; compatível com 02 §4 (cada evento tem um único publicador lógico) |
+| P05-03 | `monitorCommands` em `EngineDecision` para ativar o monitor de táxi (P07-03 do doc 07) | Aceito |
+| P05-04 | ATC-085 (outros idiomas e variantes) fora da v1 | Aceito: fica no roadmap (doc 17) |
+| P05-05 | Valores de P1 desta seção são iniciais e sem validação | Registrado; calibração na Fase 3/5 |
