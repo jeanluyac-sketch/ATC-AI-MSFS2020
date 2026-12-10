@@ -375,4 +375,50 @@ Depois da revisão dos relatórios, cada documento técnico é escrito por um ag
 
 ## 7. Pacotes de trabalho de implementação (Fases 1–9)
 
-A escrever depois da consolidação da pesquisa, no formato da seção 19.5 do master prompt: prompt mestre do agente líder de cada fase, prompts auxiliares, arquivos a ler, arquivos que pode criar ou modificar, dependências, interfaces que não podem mudar unilateralmente, testes, evidências de conclusão e instruções de revisão.
+Formato da seção 19.5 do master prompt. Base: `docs/implementation/17_IMPLEMENTATION_ROADMAP.md` (objetivos, aceitação e gates de cada fase).
+
+### 7.1 Lições operacionais da Fase 0 (valem para toda delegação)
+
+- **Um entregável por agente**, com escopo de arquivos fechado; dois agentes nunca editam os mesmos arquivos centrais.
+- **Gravação por seções** (no máximo ~120–150 linhas por gravação) e **commit de checkpoint** ao fim de cada entregável; a fila de tarefas em `docs/STATUS.md` é o ponto de retomada.
+- Agentes em segundo plano travaram nesta máquina por falta de progresso do serviço (seis vezes em 2026-12-09/10) e o limite de uso interrompeu lotes três vezes. Preferir agentes curtos; se travarem, o agente principal faz o trabalho na conversa principal; retomada automática agendada depois do limite (instrução permanente da usuária).
+
+### 7.2 Prompt mestre do agente líder (modelo comum)
+
+```
+Você é o agente líder da Fase N do projeto ATC-AI-MSFS2020 (ATC virtual com IA para o MSFS 2020; C#/.NET 10, WPF).
+Leia antes de tudo: CLAUDE.md, AGENTS.md, docs/STATUS.md, docs/HANDOFF.md, docs/architecture/02_SYSTEM_ARCHITECTURE.md,
+docs/ARCHITECTURAL_DECISIONS.md, docs/implementation/17_IMPLEMENTATION_ROADMAP.md (seção da Fase N) e os documentos listados no pacote.
+Objetivo: os objetivos da Fase N no doc 17, e só eles (requisitos de fases futuras ficam no roadmap).
+Branch: phase-N/<tarefa>, a partir de main atualizada; PR para main; nunca push direto nem force push em main.
+Contratos que você não pode mudar sozinho: os de 02 (catálogo de módulos, camadas, envelope de eventos, Flight State, prefixos de erro)
+e os listados no pacote; proposta de mudança vai como pendência para o arquiteto-chefe.
+Regras: Ponytail full (menor implementação completa; nunca cortar validação, segurança, tratamento de erros, testes de lógica não trivial);
+nenhum dado do simulador, de addon, de voz ou segredo no repositório; fixtures só sintéticas; nenhuma escrita no simulador fora do
+Action Permission Layer; a IA nunca fornece valor crítico.
+Trabalho: divida em incrementos compiláveis e testáveis; delegue módulos delimitados a auxiliares (prompts no pacote);
+revise e integre; rode os testes; execute o protocolo M da fase com a usuária quando exigir o simulador.
+Ao terminar: atualize STATUS, HANDOFF, CHANGELOG, a matriz de rastreabilidade (coluna de situação) e os riscos; liste o que não foi
+verificado; registre o resumo do protocolo M em docs/testing/ (sem dados pessoais).
+```
+
+### 7.3 Pacotes por fase
+
+| Fase | Ler (além do comum) | Pode criar/modificar | Depende de | Interfaces congeladas | Testes e evidência de conclusão | Auxiliares (modelo) |
+|---|---|---|---|---|---|---|
+| 1 | docs 03, 06 §3.1–3.2, 13 §3.1, 14, 15 §3.1–3.2, 16 | `src/` (solução, Contracts, Bridge, Aircraft State Monitor, Radio Frequency Manager, Flight Session Manager mínimo, Action Permission Layer mínimo, Logging, Configuration, UI compacta), `tests/`, `.github/workflows/ci-pr.yml`, emenda ao ADR-0014 | SDK do MSFS 2020 local | `ISimConnectBridge`, `ISimConnectCommandSink`, envelope de eventos, `AircraftState`, `RadioState` | U/I verdes; contrato da ponte falsa × real; P1 registrado; teste de dependências | spike de cliente SimConnect (Opus); UI compacta (Sonnet); CI (Sonnet) |
+| 2 | docs 04, 07 §3.1–3.4, 13 | Extractor, Database Manager, esquemas SQLite, tela de dados, grafo e validador | Fase 1; Q-14, Q-15 | `ISimulatorDatabase`, bloco de proveniência, estados de lacuna | doc 04 §5, 13 §5, 07 §5 (grafo); P2 | esquema e migrações (Sonnet); grafo e calibração (Opus) |
+| 3 | docs 05, 06, 07 §3.5–3.6, 08, 09, 10 | Resolver, ATC Engine (Ground/Tower), Renderer e gabaritos, ATC Agent, Validator, AI Provider Manager, PTT/STT/TTS/áudio, roteador mínimo | Fase 2; ADR-0008, ADR-0011, R-09 decididos | `TurnPlan`, `EngineDecision`, `ActionSpec`, resposta do ATC Agent, `GroundingSet`, `StationResolution` | corpus adversarial 100% bloqueado; latência p95 registrada; P3 | gabaritos por perfil (Sonnet); áudio e VHF (Sonnet); validador (Opus); provedores (Sonnet) |
+| 4 | doc 07 §3.7–3.10 | monitor de progresso, progressive, pista em uso, estacionamento, pushback; correções de táxi no motor | Fase 3 | eventos do monitor (doc 07 §3.12) | doc 07 §5; limiares calibrados; P4 | monitor (Sonnet) com revisão Opus |
+| 5 | docs 05 (completo), 06 §3.6–3.8 | controladores restantes, zonas, delegações, temporizadores, situações excepcionais, sessão | Fase 4; ADR-0010 item 4 | máquinas de estados (doc 05 §3–4) | doc 05 §17; P5 com soak de 2 h | situações excepcionais (Opus); zonas (Sonnet) |
+| 6 | docs 11, 13 (procedimentos e navegação) | procedimentos e navegação no banco e no motor; painel de links de cartas isolado | Fase 5 | ADR-0015; isolamento do doc 11 | P6 (hash do banco) | cartas (Sonnet) |
+| 7 | docs 08 §3.4, §3.7–3.9, 15 | PM Agent, autonomia, checklists, parada de emergência completa | Fase 5 | `CommandDecision`, `IEmergencyStop`, resposta do PM | doc 15 §5 (parada sob concorrência); P7 | checklists (Sonnet); parada (Opus) |
+| 8 | doc 12 | Traffic Monitor, External Traffic Provider, Injector | Fase 5 | `TrafficContact`, isolamento do provedor | doc 12 §5; P8 | provedor (Sonnet); injetor (Sonnet) com revisão Opus |
+| 9 | doc 16 §5.8, todos | otimizações, vozes, filtros, diagnósticos, instalador | Fases 6–8 | todos | limiares fixados; P9 | desempenho (Opus); instalador (Sonnet) |
+
+### 7.4 Revisão e integração (agente líder e arquiteto-chefe)
+
+1. Cada incremento: diff revisado contra 02, ADRs e o documento dono; testes da fase verdes; busca por segredos e dados pessoais.
+2. Contradição encontrada na implementação: registrar pendência, propor emenda ao documento dono ou ADR; não resolver por conta própria em contrato compartilhado.
+3. Antes do PR: atualizar a coluna de situação da matriz de rastreabilidade para os IDs da fase; registrar o que não foi verificado.
+4. Merge: só o proprietário (ADR-0005), salvo autorização expressa.

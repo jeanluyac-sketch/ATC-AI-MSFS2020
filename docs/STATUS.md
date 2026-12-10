@@ -36,7 +36,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 13 | `docs/architecture/15_SECURITY_AND_RELIABILITY.md` | C7 | concluído (ver git log) |
 | 14 | `docs/testing/16_TESTING_STRATEGY.md` | C7 | concluído (ver git log) |
 | 15 | `docs/implementation/17_IMPLEMENTATION_ROADMAP.md` | arquiteto-chefe | concluído (ver git log) |
-| 16 | `18_MULTI_AGENT_WORKPLAN.md` §7 (pacotes das Fases 1–9) | arquiteto-chefe | pendente |
+| 16 | `18_MULTI_AGENT_WORKPLAN.md` §7 (pacotes das Fases 1–9) | arquiteto-chefe | concluído (ver git log) |
 | 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | pendente |
 | 18 | Publicação (bootstrap + Fase 0) | — | bloqueado (sem permissão Write) |
 
