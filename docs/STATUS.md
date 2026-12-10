@@ -23,10 +23,10 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 |---|---|---|---|
 | 1 | `docs/architecture/03_SIMCONNECT_INTEGRATION.md` | C3 | concluído (commit 624060e) |
 | 2 | `docs/architecture/04_SIMULATOR_DATA_EXTRACTION.md` | C3 | concluído (commit 624060e) |
-| 3 | `docs/architecture/05_ATC_ENGINE.md` | C1 | pendente |
+| 3 | `docs/architecture/05_ATC_ENGINE.md` | C1 | em andamento (parcial: seções 1–2 commitadas; agente novo continuando) |
 | 4 | `docs/architecture/06_RADIO_AND_FREQUENCY_ROUTING.md` | C1 | pendente |
-| 5 | `docs/architecture/07_AIRPORT_AND_TAXIWAY_ENGINE.md` | C4 | pendente |
-| 6 | `docs/architecture/08_AI_AGENT_ARCHITECTURE.md` | C2 | pendente |
+| 5 | `docs/architecture/07_AIRPORT_AND_TAXIWAY_ENGINE.md` | C4 | em andamento (parcial: seções 1–3.2 commitadas; agente novo continuando) |
+| 6 | `docs/architecture/08_AI_AGENT_ARCHITECTURE.md` | C2 | em andamento (agente novo) |
 | 7 | `docs/architecture/09_AI_PROVIDER_INTEGRATION.md` | C2 | pendente |
 | 8 | `docs/architecture/10_STT_TTS_AND_AUDIO.md` | C5 | pendente |
 | 9 | `docs/architecture/11_OPTIONAL_CHARTS.md` | C5 | pendente |
@@ -40,7 +40,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | pendente |
 | 18 | Publicação (bootstrap + Fase 0) | — | bloqueado (sem permissão Write) |
 
-Regra para os agentes de consolidação: **um documento por agente, gravado por seções** (arquivo criado com o cabeçalho e completado com acréscimos de no máximo ~250 linhas por gravação). Documentos inteiros gravados de uma vez travaram três agentes em 2026-12-09.
+Regra para os agentes de consolidação: **um documento por agente, agente novo (não retomado), leitura enxuta por Grep/offset, gravado por seções de no máximo ~120 linhas.** Em 2026-12-09 e 2026-12-10, agentes retomados com contexto grande e gravações de 250+ linhas travaram por falta de progresso (vigia de 10 min).
 
 ## Objetivo da fase
 
