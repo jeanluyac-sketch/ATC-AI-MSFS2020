@@ -209,3 +209,196 @@ Se `method=fixed-hypothesis`, a construção do grafo recalcula o erro mediano d
 1. **Referência da proa de pista:** com o quadro aprovado, compara-se a direção de cada aresta `RUNWAY` com `HEADING` e com `HEADING ± MAGVAR`; a menor diferença define `headingRef` (`TRUE` ou `MAGNETIC`); sem diferença significativa entre as duas (declinação pequena), `UNVERIFIED`.
 2. **Orientação das extremidades:** compara-se a proa do `START` tipo `RUNWAY` de mesmo número com `HEADING` (3.1 item 2).
 3. **Plausibilidade:** extensão do grafo contra as dimensões das pistas e estacionamentos; valores fora de faixa vão para o relatório de qualidade (3.4).
+
+### 3.3 Modelo de dados do grafo
+
+Esquema `taxi-graph/1` (PROPOSTA; base R03 §4.1, com `frame` alinhado ao de 3.1 e `holdShorts` ampliado). Construído em memória pelo Taxiway Graph Engine a partir de `TaxiGraphInputs`; **nenhum nó ou aresta existe sem linha de origem** no banco (ADR-0001, TAXI-002, TAXI-031). Campo ausente permanece nulo com o estado de disponibilidade (02 §9).
+
+```json
+{
+  "schema": "taxi-graph/1",
+  "graphId": "", "airportIcao": "XXXX", "inputHash": "",
+  "frame": { "status": "APPROVED|AMBIGUOUS|FAILED|NOT_RUN", "hypothesis": "H1..H8|null", "residualM": 0.0 },
+  "nodes": [ { "id": "P:123|K:7", "kind": "POINT|PARKING", "rawIndex": 123, "arrayPos": 123, "xy": [0.0, 0.0],
+               "pointType": "NORMAL|HOLD_SHORT|ILS_HOLD_SHORT|HOLD_SHORT_NO_DRAW|ILS_HOLD_SHORT_NO_DRAW|NONE|UNKNOWN_3",
+               "orientation": "FORWARD|REVERSE|null", "degree": 0 } ],
+  "edges": [ { "id": "E:456", "from": "P:123", "to": "K:7", "pathType": "TAXI|RUNWAY|PARKING|PATH|CLOSED|VEHICLE|ROAD|PAINTEDLINE|NONE",
+               "widthM": null, "widthState": "PRESENT|ZERO_UNKNOWN|SUSPECT", "weightLimitLb": null,
+               "nameIndex": 12, "name": null, "runwayId": null, "lengthM": 0.0, "flags": ["centerLine"],
+               "resolution": "OK|SWAPPED_ENDPOINT|DROPPED", "routable": true, "excludeReason": null } ],
+  "holdShorts": [ { "nodeId": "P:50", "runwayId": "R:10/28", "hops": 1, "via": "E:77", "alongRunwayM": 0.0,
+                    "confidence": "HIGH|AMBIGUOUS|NONE", "lineHalfLengthM": 0.0 } ],
+  "parkings": [ { "nodeId": "K:7", "parkingId": "K:7", "labelUnique": true, "linkedEdgeIds": ["E:90"] } ],
+  "quality": { }
+}
+```
+
+#### 3.3.1 Nós
+
+- Um nó por `TAXI_POINT` e um por `TAXI_PARKING`; posição = `(BIAS_X, BIAS_Z)` convertida pelo quadro aprovado (3.2). A chave é `(kind, arrayPos)` mais `rawIndex`, **nunca** só o índice bruto, porque o espaço de índices de `START`/`END` é pergunta aberta (R03 §Q02 item 1; Q-15).
+- `pointType` guarda o `TYPE` bruto. R03 §Q02 item 5 trata `TYPE` 2, 4, 5 e 6 como hold short (conjunto também usado pelos projetos `mrlm-net`, 2024). O valor 3 não consta na tabela lida (R03 §6 item 8): se aparecer, vira `UNKNOWN_3`, não é hold short e entra no relatório de qualidade.
+- `degree` conta arestas **roteáveis ou não** incidentes; nó com grau 3 ou mais é interseção (R03 §Q02 item 3). Cruzamentos geométricos sem nó comum **não** são criados: as vias ficam desconectadas e o fato vai ao relatório de qualidade (TAXI-005, TAXI-031).
+
+#### 3.3.2 Arestas e resolução de `START`/`END`
+
+Uma aresta por `TAXI_PATH`, **bidirecional** por padrão (o SimConnect não traz sentido único; `ORIENTATION` é só de hold short, R03 §Q02 item 2). Guardam-se `pathType`, `WIDTH`, `WEIGHT`, `NAME_INDEX`, `RUNWAY_NUMBER`/`RUNWAY_DESIGNATOR`, bordas e flags de linha central.
+
+```text
+function resolveEndpoint(path, which, graph) -> (nodeId, resolution)   # R03 §Q02 item 6; Q-15
+    idx = path[which]                                        # START ou END, valor bruto
+    candidatas = leituras permitidas, na ordem:
+       L1: espaço único   -> idx indexa pontos e estacionamentos conforme a regra que o teste V-02 fixar
+       L2: arrays separados -> path.type == PARKING: o extremo de estacionamento indexa TAXI_PARKING;
+                               o outro indexa TAXI_POINT (2024, mrlm-net: o END é o estacionamento)
+    para cada leitura candidata, em ordem:
+        se índice fora do intervalo do array lido: descartar leitura
+        se path.type == PARKING e distância(estacionamento, outro extremo) > 150 m: descartar leitura   # limite de R03 §Q02 item 6
+    primeira leitura válida -> OK ; só a alternativa válida -> SWAPPED_ENDPOINT ; nenhuma -> DROPPED (APT_GRAPH_INCONSISTENT)
+```
+
+Enquanto V-02 não fixar a regra, o grafo é marcado `endpointRule=PROVISIONAL` e **todas** as arestas `DROPPED` ou `SWAPPED_ENDPOINT` vão ao relatório (3.4). O valor de 150 m é o do teste do projeto `mrlm-net` (R03 §Q02); "poucos saltos" e demais limites ficam nas tabelas deste documento.
+
+Tratamento por tipo (R03 §Q02 item 7): `TAXI` e `PARKING` roteáveis; `RUNWAY` roteável só nas condições de 3.5.3; `PATH` não roteável por padrão (configurável; semântica "trilha" a confirmar, V-05); `CLOSED` removida do roteamento (rótulo "fechado", TAXI-011, TAXI-027); `VEHICLE`, `ROAD`, `PAINTEDLINE` e `NONE` fora do roteamento de aeronaves. A aresta continua no grafo com `routable=false` e `excludeReason`, para o monitor e a UI. Só `CLOSED` expressa fechamento: fechamentos operacionais temporários são INDISPONÍVEIS nos campos lidos (R03 §5).
+
+`WIDTH` zero vira `widthState=ZERO_UNKNOWN` (zero **não** é "proibido"; a semântica não está documentada, V-04). `WIDTH` fora de (1 m; 305 m) vira `SUSPECT` e a aresta é excluída do roteamento por padrão (D07-06; anomalia do 2020 comprovada pelo Little Navmap 3.0.14, R03 §Q02). `WEIGHT` zero vira `weightLimitLb=null` (desconhecido).
+
+#### 3.3.3 Nomes
+
+`TAXI_NAME` é lido pelo `NAME_INDEX`. O texto vale se, depois de remover espaços, não for vazio; índice inválido, nome vazio ou só de espaços resultam em `name=null` e **nunca** em nome inventado (TAXI-021, TAXI-031). Comprimento máximo 32 caracteres na API (8 no XML, R03 §Q04). O texto armazenado é o do simulador; a leitura por extenso é do Phraseology Renderer (doc 05) e do TTS (doc 10).
+
+#### 3.3.4 Hold short derivado
+
+R03 §Q02 item 5, com a decisão D07-01 (salto inicial = 1, a calibrar):
+
+```text
+function deriveHoldShorts(graph, runways) -> HoldShortRecord[]
+    for H in nodes where pointType in {2,4,5,6}:
+        cand = {}
+        for e in edgesOf(H) where e.pathType != RUNWAY and e.pathType != CLOSED:       # um salto
+            N = other(e, H)
+            for r in edgesOf(N) where r.pathType == RUNWAY and r.runwayId != null:
+                cand.add(r.runwayId)
+        # saltos adicionais só se o dado real justificar (V-06); sem outro hold short no meio
+        if |cand| == 1: record(H, runway = cand[0], confidence = HIGH)
+        elif |cand| >= 2: record(H, confidence = AMBIGUOUS)          # fora de instrução e de monitoramento como hold short
+        else: record(H, confidence = NONE)                           # "ponto de espera sem pista"
+        # o ponto se projeta no eixo da pista; alongRunwayM é fato geométrico para o ATC Engine
+```
+
+A linha de espera (D07-02) é a reta perpendicular à aresta `e` que leva à pista, passando por H, com semicomprimento = máx(`WIDTH`/2 da aresta, 8 m) + 5 m (valores iniciais de R03 §Q05, a calibrar; aresta sem largura usa 15 m como o corredor). O lado "antes da linha" é o oposto ao da pista; `ORIENTATION` serve só de conferência (V-03). O grafo **não** liga a pista a "uma extremidade": a extremidade em uso é decidida em 3.9.1 e levada à instrução na hora da requisição. Pista sem nenhum hold short derivado gera `NO_HOLDSHORT` (3.4). Hold short derivado nunca é apresentado como dado do simulador: a derivação é `APP_RULE`, com a confiança.
+
+#### 3.3.5 Estacionamentos
+
+Nó `PARKING` ligado por arestas `PARKING` (TAXI-008, TAXI-009). `label` vem de `NAME` + `SUFFIX` + `NUMBER` (3.1 item 6); rótulo duplicado (`labelUnique=false`) não é usado para atribuir nem instruir. Estacionamento sem aresta roteável incidente é `orphan` (relatório 3.4). `RADIUS`, `HEADING` (verdadeiro) e `TYPE` são os do banco. Jetways não entram no grafo (R03 §Q02 item 8). O destino "Gate C22" só existe se o rótulo existir nos dados.
+
+### 3.4 Validador do grafo e níveis de degradação
+
+#### 3.4.1 Validador
+
+Roda na construção do grafo (função pura, `IGraphValidator`) e produz o `GraphQualityReport` do aeroporto (R03 §Q02, "Validador proposto"; TAXI-022, NFR-025). Não altera dados: classifica. O relatório é mantido em memória; a gravação no banco é do pipeline de extração (pendência P07-01).
+
+| Verificação | Resultado no relatório |
+|---|---|
+| Componentes conexas, e quais contêm estacionamentos e pistas | `components[]`, `parkingsPerComponent`, `runwaysPerComponent` |
+| Índice fora do intervalo ou extremo inexistente | aresta `DROPPED`, anomalia `ENDPOINT_OUT_OF_RANGE` |
+| Resolução `SWAPPED_ENDPOINT`/`DROPPED` | contagem e lista (3.3.2) |
+| `WIDTH` fora de (1 m; 305 m) ou zero; `WEIGHT` zero | `WIDTH_OUT_OF_RANGE`, `WIDTH_ZERO`, `WEIGHT_ZERO` |
+| `NAME_INDEX` inválido ou nome vazio | `NAME_EMPTY`; `unnamedEdgeRatio` (razão de arestas `TAXI` sem nome) |
+| Hold short sem pista derivável, ambíguo, `TYPE` 3 | `HOLDSHORT_NO_RUNWAY`, `HOLDSHORT_AMBIGUOUS`, `POINT_TYPE_UNKNOWN` |
+| Pista sem hold short derivado | `RUNWAY_NO_HOLDSHORT` (por pista) |
+| Estacionamento isolado ou de rótulo duplicado | `PARKING_ORPHAN`, `PARKING_LABEL_DUPLICATE` |
+| Aresta `RUNWAY` sem pista identificável por número e designador (desempate por proximidade do eixo, R03 §Q02 item 4) | `RUNWAY_EDGE_UNMATCHED` |
+| Quadro de coordenadas não `APPROVED` (3.2) | `FRAME_NOT_APPROVED` (fatal para guiado) |
+| Plausibilidade 3.2.5 item 3 | `EXTENT_IMPLAUSIBLE` |
+
+**Fatais** (sem rota automática): grafo vazio, quadro não aprovado, nenhuma aresta roteável, `STALE_OR_UNCERTAIN`. Não há limiar numérico de "grafo ruim": o relatório informa contagens e os níveis abaixo decidem caso a caso. Um limiar de `unnamedEdgeRatio` para recusar o táxi guiado fica **a definir após medição** (V-13).
+
+#### 3.4.2 Níveis de degradação (R03 §Q09)
+
+Cinco níveis abaixo de `OK`; nenhum inventa via (TAXI-021, TAXI-022, TAXI-031, TAXI-032). Os níveis `NO_GRAPH` e `STALE_OR_UNCERTAIN` são **do grafo**; `DISCONNECTED`, `NO_HOLDSHORT` e `DEGRADED_UNNAMED` são **da requisição** (dependem de origem, destino e rota) e saem em `TaxiRouteResult.degradation[]`.
+
+| Nível | Condição | Comportamento seguro | Código |
+|---|---|---|---|
+| `DEGRADED_UNNAMED` | rota existe, com trechos relevantes sem nome (3.6) | progressive taxi (3.8); descrever só destino, pistas e hold shorts reais | `APT_ROUTE_DEGRADED` |
+| `NO_HOLDSHORT` | pista alvo sem hold short derivável (`confidence` NONE ou AMBIGUOUS em todos) | rotear até o nó mais próximo da pista **ligado por aresta do grafo**; "taxi toward runway X"; a decisão de entrar fica ao piloto; avisar que o ponto de espera não consta nos dados | `APT_HOLDSHORT_NOT_DERIVABLE` |
+| `DISCONNECTED` | origem e destino em componentes diferentes | "route not available in simulator data"; oferecer destinos alcançáveis derivados do grafo, ou táxi a critério do piloto até a parte conectada, com aviso explícito | `APT_NO_ROUTE` |
+| `NO_GRAPH` | `N_TAXI_* = 0` ou seção `TAXI` ausente | nenhuma rota; táxi livre ("taxi at your discretion, caution") **só** se o ATC Engine permitir; dados marcados "ausentes no simulador" | `APT_GRAPH_EMPTY` |
+| `STALE_OR_UNCERTAIN` | banco desatualizado, proveniência incerta (D07-09) ou quadro de coordenadas não aprovado | pedir confirmação do usuário; sem roteamento automático | `APT_DATA_STALE_OR_UNCERTAIN` |
+
+Precedência de avaliação: `STALE_OR_UNCERTAIN`, `NO_GRAPH`, `DISCONNECTED`, `NO_HOLDSHORT`, `DEGRADED_UNNAMED`. A interface mostra o motivo textual vindo do relatório (por exemplo, "nenhum caminho entre o estacionamento X e a pista Y nos dados do simulador"). Nunca se infere via a partir de carta ou do mundo real (ADR-0001, ADR-0002, TAXI-029). A decisão de falar, recusar ou propor alternativa é do ATC Engine (ADR-0003, ADR-0009); este módulo entrega o nível e os fatos.
+
+### 3.5 Roteador
+
+Função pura sobre o grafo (`ITaxiRouter.Plan`), sem estado e sem acesso ao simulador. Algoritmo: **Dijkstra com fila de prioridade sobre estados `(nó, aresta de chegada)`**, para que o custo de curva dependa do ângulo entre a aresta de chegada e a de saída (R03 §Q03, TAXI-012). O grafo tem ordem de 10^3 a 10^4 arestas por aeroporto (LKPR: 2.350 caminhos, 2024, R03 §Q02), o que dispensa A*; A* com distância euclidiana só se a latência medida exigir (custos adicionais não negativos mantêm a heurística admissível).
+
+#### 3.5.1 Preparação da requisição
+
+- **Origem** (`fromNode` ou `fromPosition`): posição projetada no plano local e ajustada ao nó ou à aresta roteável mais próxima dentro do raio de busca = máx(40 m, 2 × envergadura) (R03 §Q05; sem envergadura conhecida, 40 m). Ajuste a aresta cria um nó virtual que divide a aresta. Fora do raio: `APT_ORIGIN_NOT_ON_GRAPH`; não se liga ponto solto ao grafo.
+- **Destino** (`parkingLabel`, `holdShort(runwayEnd)` ou `node`): rótulo duplicado gera `APT_PARKING_AMBIGUOUS`; rótulo inexistente, `APT_TARGET_NOT_FOUND`. Para `holdShort(runwayEnd)`, os alvos são os hold shorts de `confidence=HIGH` da pista da extremidade; havendo vários, vence o de menor custo e o resultado informa `alongRunwayM` como fato. Sem nenhum `HIGH`, aplica-se `NO_HOLDSHORT` (3.4.2): alvos = nós ligados por aresta não-`RUNWAY` a uma aresta `RUNWAY` da pista.
+- **Aeronave** (`AircraftTaxiProfile`): `weightLb` (de `weights.totalLb`, doc 03), `wingspanM` e `lengthM` só com origem `USER` (D07-10). Ausente é "desconhecido", nunca valor padrão.
+- **Arestas permitidas:** `routable=true` (3.3.2), mais as restrições de 3.5.4 e a regra de cruzamento de 3.5.3.
+
+#### 3.5.2 Função de custo
+
+```text
+custo(e, vindo de f) = comprimento(e)                                        # metros
+  + P_CURVA      * g(θ(f,e))        # g = 0 até 30°; (θ-30)/60 entre 30° e 180° (extensão deste documento; 1 = curva de 90°)
+  + P_TROCA_NOME   se nome(e) != nome(f)    # dois trechos sem nome seguidos não contam como troca
+  + P_SEM_NOME     se e é TAXI sem nome
+  + P_PARALELA     se e é PATH/APRON e há TAXI nomeado paralelo (opcional)
+  + P_CRUZA_PISTA  se e é de pista (3.5.3)
+retorno de 180° sobre a mesma aresta: proibido (e != reverso(f))
+```
+
+| Parâmetro | Valor inicial proposto | Fonte e categoria |
+|---|---|---|
+| `P_CURVA` | 15 m por curva de 90° | R03 §Q03; EXPERIMENTAL |
+| `P_TROCA_NOME` | 60 m | R03 §Q03; EXPERIMENTAL |
+| `P_SEM_NOME` | 40 m + 0,5 × comprimento | R03 §Q03; EXPERIMENTAL |
+| `P_PARALELA` | 0 | R03 §Q03; desligado no início |
+| `P_CRUZA_PISTA` | +∞ por padrão; 2.000 m quando a pista consta em `allowRunwayCrossings` | R03 §Q03; EXPERIMENTAL |
+
+Todos os custos são não negativos. Nenhuma fonte lida mostra penalidade de curva explícita (R03 §Q03): os valores são calibrados com aeroportos reais do simulador (V-13), e a função `g` fora de 0°–90° é desta proposta. Todos os parâmetros ficam em configuração com rótulo `APP_RULE`.
+
+#### 3.5.3 Cruzamento de pista (D07-03, ADR-0003, ADR-0009)
+
+Um elemento é "de pista" se (a) a aresta é `RUNWAY` **ou** (b) a aresta é de outro tipo e seu segmento penetra o retângulo da pista (3.1 item 5; sem margem adicional para o roteamento, a calibrar). O critério (b) é rede de segurança: só pode **proibir**, nunca criar via. O caminho resultante é segmentado em trechos de pista; cada trecho é:
+
+- `CROSS(runwayId)`: entra por um lado e sai pelo outro (o sinal do deslocamento lateral ao eixo muda);
+- `USE_RUNWAY(runwayId)`: entra e sai do mesmo lado, ou percorre a pista (por exemplo, backtrack). Também exige autorização do ATC Engine.
+
+**Passo 1:** planeja com `P_CRUZA_PISTA = +∞` para todas as pistas fora de `allowRunwayCrossings`. Se há rota, devolve-a (sem trechos de pista). **Passo 2**, se não há rota: replaneja com cruzamentos liberados (custo 2.000 m) **apenas para descobrir** o que seria exigido, e devolve `NoRoute(APT_RUNWAY_CROSSING_NOT_ALLOWED)` com `requiredCrossings[]` (pista, par de nós, hold shorts nas duas pontas). Quem autoriza é o ATC Engine (ADR-0003; ATC-023, TAXI-024); com a autorização, ele repete a requisição com `allowRunwayCrossings=[...]`. Passo 2 sem rota também: `APT_NO_ROUTE`. O roteador nunca emite autorização e nunca remove um cruzamento da lista.
+
+#### 3.5.4 Largura e peso (D07-05; TAXI-025, TAXI-026)
+
+- **Peso:** aresta com `weightLimitLb` conhecido e `weightLb` da aeronave conhecido, com peso da aeronave **maior** que o limite, é proibida. Qualquer lado desconhecido: não restringe, e o resultado registra `weightCheck=PARTIAL`.
+- **Largura:** **desligada por padrão**. Só ativa com fator `k` calibrado e `wingspanM` informado: proíbe aresta com `widthM` conhecido e menor que `k × wingspanM`. A doutrina de separação de asas não está nas fontes (R03 §Q03). `ZERO_UNKNOWN` e `SUSPECT` nunca restringem nem permitem sozinhas (a última já é excluída, D07-06).
+- Restrição de categoria de estacionamento (`TYPE` × categoria) e de `RADIUS` × envergadura aplica-se só à **atribuição** de estacionamento (3.9.2), não ao roteamento.
+
+#### 3.5.5 Pseudocódigo
+
+```text
+function plan(req, graph, report) -> TaxiRouteResult                       # R03 §4.5, ampliado
+    if report.fatal: return NoRoute(report.fatalCode)                      # 3.4.1
+    src = snap(req.from, graph)       or return NoRoute(APT_ORIGIN_NOT_ON_GRAPH)
+    targets = resolveTargets(req.target, graph) ; if empty: return NoRoute(APT_TARGET_NOT_FOUND | APT_PARKING_AMBIGUOUS)
+    crossingsOk = req.allowRunwayCrossings                                  # lista de runwayId
+    r = search(src, targets, crossingsOk)
+    if r found: return buildResult(r)
+    if crossingsOk != ALL:                                                  # passo 2 de 3.5.3
+        r2 = search(src, targets, ALL)
+        if r2 found: return NoRoute(APT_RUNWAY_CROSSING_NOT_ALLOWED, requiredCrossings = extract(r2))
+    return NoRoute(APT_NO_ROUTE, reachable = reachableDestinations(src, graph))
+
+function search(src, targets, crossingsOk):
+    dist = {}; pq = MinHeap(); push((src, null), 0)
+    while pq not empty:
+        ((u, inEdge), d) = pop(pq)
+        if u in targets: return backtrack((u, inEdge))
+        for e in edgesFrom(u) where allowed(e, crossingsOk) and e != reverse(inEdge):
+            c = custo(e, inEdge) ; if c == INF: continue
+            relax((other(e, u), e), d + c)
+    return NOT_FOUND
+```
+
+`buildResult` agrupa as arestas consecutivas por `nameIndex` e `pathType` (3.6), calcula `totalLengthM`, `costBreakdown` (comprimento, curvas, troca de nome, sem nome) e `degradation[]`. **Rotas alternativas**, se pedidas (limite k = 3, R03 §Q03): penaliza-se as arestas da melhor rota e recalcula-se; cada alternativa passa pelas mesmas regras de 3.5.3.
