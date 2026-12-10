@@ -1,19 +1,18 @@
 # STATUS — painel de estado do projeto
 
-Última atualização: 2026-12-09 (agente principal Claude Fable 5.2 até 2026-11-16; Claude Opus 5.5 desde 2026-12-07).
+Última atualização: 2026-12-10 (agente principal Claude Fable 5.2 até 2026-11-16; Claude Opus 5.5 desde 2026-12-07). Repositório local movido em 2026-12-09 para uma pasta permanente escolhida pela usuária (o `.git` foi copiado à mão; histórico íntegro).
 
 ## Fase atual
 
-**Fase 0 — Descoberta, arquitetura e especificação**, em andamento na branch local `phase-0/discovery`.
+**Fase 0 — Descoberta, arquitetura e especificação: concluída em documentação** na branch local `phase-0/discovery`, aguardando publicação e revisão do proprietário.
 
-- Pesquisa: **concluída** — onze relatórios (`docs/research/R01`–`R11`), todos revisados pelo arquiteto-chefe.
-- Requisitos: **extraídos** — 577 IDs em `docs/architecture/01_PRODUCT_REQUIREMENTS.md`, com matriz em `docs/REQUIREMENTS_TRACEABILITY.md` (IDs conferidos: mesmos 577, mesma ordem).
-- Decisões: ADR-0007 a ADR-0019 registrados; seis itens aguardam o proprietário (abaixo).
-- Arquitetura: `docs/architecture/02_SYSTEM_ARCHITECTURE.md` v1 fixa os contratos comuns.
-- Consolidação dos documentos 03–16: **em andamento** (pacotes C1–C7 do plano, `docs/implementation/18_MULTI_AGENT_WORKPLAN.md` §6A).
-- Faltam: documentos 03–17, seção 7 do plano (pacotes de implementação das Fases 1–9) e revisão cruzada final.
+- Pesquisa: onze relatórios (`docs/research/R01`–`R11`), todos revisados.
+- Requisitos: 577 IDs (`docs/architecture/01_PRODUCT_REQUIREMENTS.md`) com matriz; conferido em 2026-12-10 que **todos os 577 aparecem em algum documento técnico** e que nenhum documento cita ID inexistente.
+- Decisões: ADR-0001 a ADR-0019; itens que aguardam o proprietário na tabela abaixo.
+- Documentos 00 a 18 em v1 (índice e mapa das 30 perguntas da seção 23 do master prompt em `docs/00_MASTER_PROJECT.md` §9).
+- Próxima fase: **Fase 1**, que começa pelo teste de viabilidade no simulador real (`docs/implementation/17_IMPLEMENTATION_ROADMAP.md`).
 
-O bootstrap do repositório está pronto localmente, mas **nada foi publicado**: a conta da executora não tem permissão Write.
+O bootstrap e a Fase 0 estão prontos localmente, mas **nada foi publicado**: a conta da executora não tem permissão Write.
 
 ## Fila de tarefas (checkpoints)
 
@@ -37,7 +36,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 14 | `docs/testing/16_TESTING_STRATEGY.md` | C7 | concluído (ver git log) |
 | 15 | `docs/implementation/17_IMPLEMENTATION_ROADMAP.md` | arquiteto-chefe | concluído (ver git log) |
 | 16 | `18_MULTI_AGENT_WORKPLAN.md` §7 (pacotes das Fases 1–9) | arquiteto-chefe | concluído (ver git log) |
-| 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | pendente |
+| 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | concluído (ver git log) |
 | 18 | Publicação (bootstrap + Fase 0) | — | bloqueado (sem permissão Write) |
 
 Regra para a consolidação (atualizada em 2026-12-10, 12h): agentes em segundo plano travam nesta máquina por falta de progresso do serviço (vigia de 10 min), inclusive agentes novos e ainda durante a leitura — seis travamentos seguidos em 2026-12-09/10. Até que isso mude, **o arquiteto-chefe escreve os documentos na conversa principal**, um por vez, por seções, com commit ao fim de cada documento. Agentes só para tarefas curtas (consultas pontuais a páginas).
@@ -55,17 +54,18 @@ Produzir a especificação completa que permita ao Claude Opus 5.5 implementar o
 - Relatórios R01–R11 revisados; frases decisivas reconferidas pelo arquiteto-chefe nas fontes originais em 2026-12-07: EULA do SDK do MSFS, cláusula 1.7 (R-09); termos da Anthropic usados no ADR-0008.
 - Requisitos e matriz de rastreabilidade.
 - Arquitetura v1 com catálogo de 27 módulos e documentos donos, camadas, envelope de eventos, Flight State, armazenamentos e prefixos de erro.
+- Documentos técnicos 03 a 16, roteiro 17 e pacotes de implementação das Fases 1–9 (`18_MULTI_AGENT_WORKPLAN.md` §7).
+- Revisão cruzada: cobertura dos 577 requisitos; contradição 05 × 15 sobre quem pede comandos de cockpit resolvida (só PM e injetor).
 
 ## Não concluído
 
-- Documentos 03–17 (pacotes C1–C7 e roadmap).
-- Pacotes de trabalho de implementação das Fases 1–9 (`18_MULTI_AGENT_WORKPLAN.md` §7).
 - Push, Pull Requests, merge do bootstrap e issues das fases (bloqueado).
+- Diagramas Mermaid não foram renderizados para conferência visual (só revisão de texto).
 - Plugin Ponytail: não instalado; vale o adaptador `AGENTS.md` (decisão do proprietário).
 
 ## Bloqueios
 
-1. **A conta `Rebeca-Franklin` não tem permissão de escrita** (`permissions.push = false`, verificado com `gh` em 2026-11-16, 2026-12-07 e 2026-12-09) e não há convite pendente. O proprietário precisa adicioná-la como colaboradora com permissão Write; a executora aceita o convite. Passos em `docs/PROJECT_IDENTITY.md`.
+1. **A conta `Rebeca-Franklin` não tem permissão de escrita** (`permissions.push = false`, verificado com `gh` em 2026-11-16, 2026-12-07, 2026-12-09 e 2026-12-10) e não há convite pendente. O proprietário precisa adicioná-la como colaboradora com permissão Write; a executora aceita o convite. Passos em `docs/PROJECT_IDENTITY.md`.
 2. **Limite de uso da conta Claude.** Em 2026-11-16 e 2026-12-07 o limite de 5 horas interrompeu os agentes no meio do trabalho. Desde então eles rodam em lotes de até quatro. Se a sessão local for perdida antes da publicação, tudo isto se perde (só existe nesta máquina).
 
 ## Decisões que aguardam o proprietário
@@ -100,7 +100,7 @@ Produzir a especificação completa que permita ao Claude Opus 5.5 implementar o
 
 ## Testes executados
 
-Não há código. Verificações: integridade dos prompts; busca por segredos e dados pessoais em todos os arquivos antes de cada commit; SHA-256 do `AGENTS.md`; identidade e permissões com `gh`; igualdade dos 577 IDs entre catálogo e matriz.
+Não há código. Verificações: integridade dos prompts; busca por segredos e dados pessoais em todos os arquivos antes de cada commit; SHA-256 do `AGENTS.md`; identidade e permissões com `gh`; igualdade dos 577 IDs entre catálogo e matriz; cobertura dos 577 IDs pelos documentos 00–17 e ausência de IDs inventados (2026-12-10).
 
 ## Itens que só o simulador real resolve (Fase 1)
 
@@ -115,7 +115,6 @@ Teste de viabilidade do cliente SimConnect em .NET 10 (ADR-0014); lista mundial 
 
 ## Próxima tarefa recomendada
 
-1. Proprietário concede Write a `Rebeca-Franklin`; publicar `setup/repository-bootstrap` (PR + merge autorizado) e depois `phase-0/discovery` (PR para revisão do proprietário).
-2. Concluir os documentos 03–17 e a seção 7 do plano; revisão cruzada.
-3. Proprietário decide os itens da tabela acima.
-4. Fase 1 começa pelo teste de viabilidade no simulador real (sessão local, não Cloud — R-08).
+1. Proprietário concede Write a `Rebeca-Franklin`; publicar `setup/repository-bootstrap` (PR + merge autorizado) e depois `phase-0/discovery` (PR para revisão do proprietário); criar as issues das fases 0 a 9.
+2. Proprietário revisa a Fase 0 e decide os itens da tabela acima (ADR-0008, ADR-0011 e R-09 bloqueiam a Fase 3, não a Fase 1).
+3. Fase 1, pelo pacote de `18_MULTI_AGENT_WORKPLAN.md` §7: teste de viabilidade no simulador real (sessão local, não Cloud — R-08).
