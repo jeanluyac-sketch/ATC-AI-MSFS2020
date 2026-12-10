@@ -27,7 +27,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 4 | `docs/architecture/06_RADIO_AND_FREQUENCY_ROUTING.md` | C1 | concluído (ver git log) |
 | 5 | `docs/architecture/07_AIRPORT_AND_TAXIWAY_ENGINE.md` | C4 | concluído (ver git log) |
 | 6 | `docs/architecture/08_AI_AGENT_ARCHITECTURE.md` | C2 | concluído (ver git log) |
-| 7 | `docs/architecture/09_AI_PROVIDER_INTEGRATION.md` | C2 | pendente |
+| 7 | `docs/architecture/09_AI_PROVIDER_INTEGRATION.md` | C2 | concluído (ver git log) |
 | 8 | `docs/architecture/10_STT_TTS_AND_AUDIO.md` | C5 | pendente |
 | 9 | `docs/architecture/11_OPTIONAL_CHARTS.md` | C5 | pendente |
 | 10 | `docs/architecture/14_UI_UX.md` | C5 | pendente |
