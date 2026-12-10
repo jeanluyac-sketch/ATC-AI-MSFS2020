@@ -31,7 +31,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 8 | `docs/architecture/10_STT_TTS_AND_AUDIO.md` | C5 | concluído (ver git log) |
 | 9 | `docs/architecture/11_OPTIONAL_CHARTS.md` | C5 | concluído (ver git log) |
 | 10 | `docs/architecture/14_UI_UX.md` | C5 | concluído (ver git log) |
-| 11 | `docs/architecture/12_TRAFFIC_SYSTEM.md` | C6 | pendente |
+| 11 | `docs/architecture/12_TRAFFIC_SYSTEM.md` | C6 | concluído (ver git log) |
 | 12 | `docs/architecture/13_DATABASE_AND_DATA_MODELS.md` | C6 | pendente |
 | 13 | `docs/architecture/15_SECURITY_AND_RELIABILITY.md` | C7 | pendente |
 | 14 | `docs/testing/16_TESTING_STRATEGY.md` | C7 | pendente |
