@@ -15,6 +15,33 @@
 
 O bootstrap do repositório está pronto localmente, mas **nada foi publicado**: a conta da executora não tem permissão Write.
 
+## Fila de tarefas (checkpoints)
+
+Uma linha por entregável. Cada um é feito, revisado e commitado antes de o próximo ser considerado concluído. Quem retomar o trabalho (sessão nova ou retomada automática após limite de uso) começa pela primeira linha que não esteja "concluído"; antes de relançar um agente, confere se ele ainda está rodando e se o arquivo já existe.
+
+| # | Entregável | Pacote | Estado |
+|---|---|---|---|
+| 1 | `docs/architecture/03_SIMCONNECT_INTEGRATION.md` | C3 | concluído (commit 624060e) |
+| 2 | `docs/architecture/04_SIMULATOR_DATA_EXTRACTION.md` | C3 | concluído (commit 624060e) |
+| 3 | `docs/architecture/05_ATC_ENGINE.md` | C1 | pendente |
+| 4 | `docs/architecture/06_RADIO_AND_FREQUENCY_ROUTING.md` | C1 | pendente |
+| 5 | `docs/architecture/07_AIRPORT_AND_TAXIWAY_ENGINE.md` | C4 | pendente |
+| 6 | `docs/architecture/08_AI_AGENT_ARCHITECTURE.md` | C2 | pendente |
+| 7 | `docs/architecture/09_AI_PROVIDER_INTEGRATION.md` | C2 | pendente |
+| 8 | `docs/architecture/10_STT_TTS_AND_AUDIO.md` | C5 | pendente |
+| 9 | `docs/architecture/11_OPTIONAL_CHARTS.md` | C5 | pendente |
+| 10 | `docs/architecture/14_UI_UX.md` | C5 | pendente |
+| 11 | `docs/architecture/12_TRAFFIC_SYSTEM.md` | C6 | pendente |
+| 12 | `docs/architecture/13_DATABASE_AND_DATA_MODELS.md` | C6 | pendente |
+| 13 | `docs/architecture/15_SECURITY_AND_RELIABILITY.md` | C7 | pendente |
+| 14 | `docs/testing/16_TESTING_STRATEGY.md` | C7 | pendente |
+| 15 | `docs/implementation/17_IMPLEMENTATION_ROADMAP.md` | arquiteto-chefe | pendente |
+| 16 | `18_MULTI_AGENT_WORKPLAN.md` §7 (pacotes das Fases 1–9) | arquiteto-chefe | pendente |
+| 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | pendente |
+| 18 | Publicação (bootstrap + Fase 0) | — | bloqueado (sem permissão Write) |
+
+Regra para os agentes de consolidação: **um documento por agente, gravado por seções** (arquivo criado com o cabeçalho e completado com acréscimos de no máximo ~250 linhas por gravação). Documentos inteiros gravados de uma vez travaram três agentes em 2026-12-09.
+
 ## Objetivo da fase
 
 Produzir a especificação completa que permita ao Claude Opus 5.5 implementar o produto por etapas: requisitos rastreáveis, arquitetura, contratos, máquinas de estados, diagramas, decisões, riscos, testes, roadmap e plano multiagente (master prompt, seções 19–24).
