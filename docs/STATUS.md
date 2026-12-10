@@ -40,7 +40,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | pendente |
 | 18 | Publicação (bootstrap + Fase 0) | — | bloqueado (sem permissão Write) |
 
-Regra para os agentes de consolidação: **um documento por agente, agente novo (não retomado), leitura enxuta por Grep/offset, gravado por seções de no máximo ~120 linhas.** Em 2026-12-09 e 2026-12-10, agentes retomados com contexto grande e gravações de 250+ linhas travaram por falta de progresso (vigia de 10 min).
+Regra para a consolidação (atualizada em 2026-12-10, 12h): agentes em segundo plano travam nesta máquina por falta de progresso do serviço (vigia de 10 min), inclusive agentes novos e ainda durante a leitura — seis travamentos seguidos em 2026-12-09/10. Até que isso mude, **o arquiteto-chefe escreve os documentos na conversa principal**, um por vez, por seções, com commit ao fim de cada documento. Agentes só para tarefas curtas (consultas pontuais a páginas).
 
 ## Objetivo da fase
 
