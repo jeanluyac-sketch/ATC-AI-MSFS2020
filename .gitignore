@@ -1,0 +1,91 @@
+# ATC-AI-MSFS2020 — repositório PÚBLICO.
+# Nada de segredos, dados pessoais, dados extraídos do simulador ou conteúdo licenciado.
+
+# --- Segredos e credenciais ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.token
+secrets.*
+credentials*.json
+*.secrets.json
+appsettings.Local.json
+.claude/settings.local.json
+
+# --- .NET / Visual Studio / IDEs ---
+[Bb]in/
+[Oo]bj/
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+TestResults/
+*.nupkg
+artifacts/
+publish/
+
+# --- Caches e temporários ---
+*.tmp
+*.temp
+*.bak
+*.swp
+*.cache
+~$*
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# --- Logs e dumps ---
+*.log
+logs/
+*.dmp
+*.mdmp
+
+# --- Dados locais da instalação pessoal (banco operacional, exportações, sessões) ---
+local-data/*
+!local-data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+exports/
+extracted/
+
+# --- Conteúdo do MSFS e de addons (nunca redistribuir) ---
+*.bgl
+*.cgl
+*.fsarchive
+*.spb
+*.dds
+*.ktx2
+*.pc.pck
+Community/
+Official/
+OneStore/
+
+# --- Cartas aeronáuticas e material de terceiros baixado ---
+charts/
+*.pdf
+
+# --- Áudio gravado (voz do usuário, saídas de TTS) e modelos de IA ---
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.onnx
+*.gguf
+*.bin
+models/
+
+# --- Exceção explícita: exemplos sintéticos, pequenos e redistribuíveis para testes ---
+# Qualquer arquivo colocado aqui deve ser fictício ou ter licença que permita publicação.
+!tests/fixtures/
+!tests/fixtures/**
