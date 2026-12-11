@@ -12,7 +12,7 @@
 - Documentos 00 a 18 em v1 (índice e mapa das 30 perguntas da seção 23 do master prompt em `docs/00_MASTER_PROJECT.md` §9).
 - Próxima fase: **Fase 1**, que começa pelo teste de viabilidade no simulador real (`docs/implementation/17_IMPLEMENTATION_ROADMAP.md`).
 
-O bootstrap e a Fase 0 estão prontos localmente, mas **nada foi publicado**: a conta da executora não tem permissão Write.
+O bootstrap e a Fase 0 estão **publicados** em PRs abertos para o proprietário: #1 (bootstrap) e #2 (Fase 0).
 
 ## Fila de tarefas (checkpoints)
 
@@ -37,7 +37,7 @@ Uma linha por entregável. Cada um é feito, revisado e commitado antes de o pr�
 | 15 | `docs/implementation/17_IMPLEMENTATION_ROADMAP.md` | arquiteto-chefe | concluído (ver git log) |
 | 16 | `18_MULTI_AGENT_WORKPLAN.md` §7 (pacotes das Fases 1–9) | arquiteto-chefe | concluído (ver git log) |
 | 17 | Revisão cruzada, índice do 00, perguntas da seção 23 | arquiteto-chefe | concluído (ver git log) |
-| 18 | Publicação (bootstrap + Fase 0) | — | bloqueado (sem permissão Write) |
+| 18 | Publicação (bootstrap + Fase 0) | — | concluído: branches publicadas, PRs #1 e #2 abertos (merge a critério do proprietário) |
 
 Regra para a consolidação (atualizada em 2026-12-10, 12h): agentes em segundo plano travam nesta máquina por falta de progresso do serviço (vigia de 10 min), inclusive agentes novos e ainda durante a leitura — seis travamentos seguidos em 2026-12-09/10. Até que isso mude, **o arquiteto-chefe escreve os documentos na conversa principal**, um por vez, por seções, com commit ao fim de cada documento. Agentes só para tarefas curtas (consultas pontuais a páginas).
 
@@ -65,7 +65,7 @@ Produzir a especificação completa que permita ao Claude Opus 5.5 implementar o
 
 ## Bloqueios
 
-1. **A conta `Rebeca-Franklin` não tem permissão de escrita** (`permissions.push = false`, verificado com `gh` em 2026-11-16, 2026-12-07, 2026-12-09 e 2026-12-10) e não há convite pendente. O proprietário precisa adicioná-la como colaboradora com permissão Write; a executora aceita o convite. Passos em `docs/PROJECT_IDENTITY.md`.
+1. ~~Permissão de escrita~~ — **resolvido**: convite aceito e escrita comprovada pelos PRs #1 e #2 (`docs/PROJECT_IDENTITY.md`).
 2. **Limite de uso da conta Claude.** Em 2026-11-16 e 2026-12-07 o limite de 5 horas interrompeu os agentes no meio do trabalho. Desde então eles rodam em lotes de até quatro. Se a sessão local for perdida antes da publicação, tudo isto se perde (só existe nesta máquina).
 
 ## Decisões que aguardam o proprietário
@@ -108,13 +108,13 @@ Teste de viabilidade do cliente SimConnect em .NET 10 (ADR-0014); lista mundial 
 
 ## Branch e commit
 
-- `main`: igual a `origin/main` (`89de267`, commit do proprietário).
-- `setup/repository-bootstrap` (local, sobre `89de267`): bootstrap. **Não publicada.**
-- `phase-0/discovery` (local, sobre `setup/repository-bootstrap`): Fase 0. **Não publicada.** Hash: ver `git log -1 phase-0/discovery`.
-- Pull Requests: **nenhum**.
+- `main`: `a647b50` (commits do proprietário: `89de267` e a frase de autorização no README em `a647b50`).
+- `setup/repository-bootstrap`: publicada, `c3d2b31` (5 commits sobre `a647b50`). PR **#1**: https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/1 — aberto, sem conflitos.
+- `phase-0/discovery`: publicada sobre `setup/repository-bootstrap` (hash do topo: ver `git log -1 origin/phase-0/discovery`). PR **#2**: https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/2 — aberto, sem conflitos; mostra também os 5 commits do bootstrap até o PR #1 ser integrado.
+- Merge: a critério do proprietário. Nenhum push direto em `main`.
 
 ## Próxima tarefa recomendada
 
-1. Proprietário concede Write a `Rebeca-Franklin`; publicar `setup/repository-bootstrap` (PR + merge autorizado) e depois `phase-0/discovery` (PR para revisão do proprietário); criar as issues das fases 0 a 9.
+1. Proprietário revisa e integra o PR #1 (bootstrap) e depois o PR #2 (Fase 0); criar as issues das fases 0 a 9 quando ele quiser.
 2. Proprietário revisa a Fase 0 e decide os itens da tabela acima (ADR-0008, ADR-0011 e R-09 bloqueiam a Fase 3, não a Fase 1).
 3. Fase 1, pelo pacote de `18_MULTI_AGENT_WORKPLAN.md` §7: teste de viabilidade no simulador real (sessão local, não Cloud — R-08).

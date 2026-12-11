@@ -20,9 +20,9 @@ Sem tokens, cookies, senhas, códigos 2FA ou dados de sessão. Campos não verif
 |---|---|---|
 | Login GitHub da executora | `Rebeca-Franklin` | `gh api user --jq .login`, em 2026-11-16 |
 | Distinta da conta proprietária | Sim | O login é diferente de `jeanluyac-sketch` |
-| Convite de colaboradora aceito | **Não — não há convite.** | `gh api user/repository_invitations` retornou lista vazia em 2026-11-16 e de novo em 2026-12-07 |
-| Permissão no repositório (esperado: Write) | **Somente leitura** (`pull: true`, `push: false`) | `gh api repos/jeanluyac-sketch/ATC-AI-MSFS2020 --jq .permissions`, em 2026-11-16 e de novo em 2026-12-07. **Bloqueia a publicação** |
-| Capacidade real de escrita (criar branch/push) | **PENDENTE** | Nenhum push foi tentado, porque a permissão acima é só de leitura |
+| Convite de colaboradora aceito | **Sim**, papel Write, enviado por `jeanluyac-sketch` | Convite visto em 2026-12-11 (UTC) e aceito pela própria conta por `gh api -X PATCH user/repository_invitations/<id>`, a pedido da usuária |
+| Permissão no repositório (esperado: Write) | **Write** (`push: true`, `triage: true`, `admin: false`) | `gh api repos/jeanluyac-sketch/ATC-AI-MSFS2020 --jq .permissions`, depois do aceite. Antes: somente leitura em 2026-11-16, 2026-12-07, 2026-12-09 e 2026-12-10 |
+| Capacidade real de escrita (criar branch/push) | **Comprovada** | Push de `setup/repository-bootstrap` e `phase-0/discovery` e abertura dos PRs #1 e #2, conferidos na API do GitHub |
 | Método de autenticação | `gh` CLI 2.104.0, OAuth pelo navegador (fluxo de dispositivo), protocolo HTTPS; credencial guardada no cofre do sistema, fora do projeto | `gh auth status`, em 2026-11-16 |
 | Autor dos commits | Nome `Rebeca-Franklin`; e-mail `noreply` do GitHub (`<ID>+<login>@users.noreply.github.com`) | Configuração local do repositório (`git config user.name` / `user.email`) |
 
