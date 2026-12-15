@@ -26,7 +26,9 @@ Escrito para uma sessão ou conta Claude que **não tem acesso** a nenhuma conve
 - **Bloqueio:** essa conta só tem permissão de leitura no repositório (`permissions.push = false`) e não há convite pendente. O proprietário precisa conceder Write (passos em `docs/PROJECT_IDENTITY.md`). Nenhum push foi tentado.
 - O repositório remoto estava vazio em 2026-11-16; no mesmo dia o proprietário criou a `main` com um commit só de `README.md` (`89de267`). As branches locais foram reaplicadas sobre esse commit em 2026-12-07.
 - O proprietário autorizou, em 2026-11-16, o merge imediato do PR de bootstrap pela executora (ADR-0005, "Exceções autorizadas"). A outra exceção autorizada (commit inicial em `main`) não foi usada. Nunca push direto em `main`.
-- Fase 0: só existe o documento mestre inicial. Nenhuma pesquisa foi feita; nenhuma decisão técnica foi tomada.
+- **Fase 0 (branch local `phase-0/discovery`, atualizado em 2026-12-10): concluída em documentação.** Pesquisa (`docs/research/R01`–`R11`), 577 requisitos, ADR-0001 a ADR-0019, documentos 00–18 em v1 (`docs/architecture/`, `docs/testing/`, `docs/implementation/`), revisão cruzada feita. Falta publicar e o proprietário revisar.
+- O repositório local fica numa pasta permanente escolhida pela usuária desde 2026-12-09 (o `.git` foi copiado à mão porque o aplicativo não copia pastas de controle de versão).
+- Decisões que aguardam o proprietário: tabela em `docs/STATUS.md`.
 
 ## Arquivos criados
 
@@ -86,9 +88,13 @@ Ver `docs/RISKS_AND_OPEN_QUESTIONS.md`. O que bloqueia: R-02 (conta da executora
 
 Se a pasta local não existir mais (sessão nova, outro computador), não há o que recuperar: o repositório remoto só tem o `README.md` do proprietário e o bootstrap precisa ser refeito a partir dos dois prompts.
 
-### B. Depois de publicado
+Depois do bootstrap, publique `phase-0/discovery` em PR próprio para revisão do proprietário (`gh pr create --base main --head phase-0/discovery`); não faça o merge dele sem autorização expressa.
 
-Iniciar a Fase 0 pelos passos da seção 8 de `docs/00_MASTER_PROJECT.md`, começando pela extração dos requisitos para `docs/REQUIREMENTS_TRACEABILITY.md` e pelo plano de delegação (`docs/implementation/18_MULTI_AGENT_WORKPLAN.md`).
+### B. Depois da Fase 0 (concluída em documentação em 2026-12-10)
+
+1. A Fase 0 está completa: documentos 00–18 em v1, ADR-0001 a ADR-0019, 577 requisitos cobertos. Não refaça; revise só se o proprietário pedir mudanças no PR.
+2. Não comece a Fase 1 antes de o proprietário aprovar a Fase 0. Quando aprovar, use o prompt mestre de `docs/implementation/18_MULTI_AGENT_WORKPLAN.md` §7.2 e o pacote da Fase 1 (§7.3), em sessão **local** com o MSFS 2020 (R-08).
+3. Lições operacionais (§7.1 do plano): um entregável por agente, gravação por seções, commit de checkpoint, fila de tarefas no `STATUS.md`; agentes em segundo plano travaram nesta máquina — se acontecer de novo, escreva na conversa principal.
 
 ## Antes de trabalhar (toda sessão)
 
