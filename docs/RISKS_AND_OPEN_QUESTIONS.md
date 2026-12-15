@@ -1,0 +1,37 @@
+# Riscos e perguntas em aberto
+
+Itens não verificados estão marcados como tal; nada aqui deve ser lido como fato técnico confirmado, salvo quando indicado. Atualizado em 2026-11-16.
+
+## A. Repositório e processo
+
+| ID | Item | Estado | Ação / dono |
+|---|---|---|---|
+| R-01 | **Repositório vazio, sem branch `main`.** Verificado em 2026-11-16 pela API pública: nenhum commit, nenhuma branch. Um Pull Request precisa de uma branch base; as regras proíbem push direto em `main`. | **Resolvido** (2026-11-16, pelo proprietário) | O proprietário criou o primeiro commit em `main` pela interface do GitHub (`89de267`, só `README.md`). A exceção de commit inicial feito pela executora não foi usada; o commit base preparado localmente foi descartado sem publicação e as branches de trabalho foram reaplicadas sobre `89de267` (2026-12-07). |
+| R-02 | **A conta da executora não tem permissão Write.** Verificado com `gh` em 2026-11-16 e de novo em 2026-12-07: login `Rebeca-Franklin`, `permissions.push = false`, nenhum convite pendente. | **Aberto — bloqueia toda a publicação** | O proprietário adiciona `Rebeca-Franklin` como colaboradora com permissão Write; a executora aceita o convite (passos em `docs/PROJECT_IDENTITY.md`). |
+| R-03 | **Cópias dos prompts sem formatação Markdown.** Os dois documentos chegaram como texto colado; os marcadores de título e de lista parecem ter se perdido na colagem. O texto foi gravado exatamente como recebido. | Decidido em 2026-11-16 — manter como está | O proprietário atualizará os arquivos de `prompts/` mais tarde, se quiser. |
+| R-04 | **E-mail do autor dos commits fica público.** | Mitigado em 2026-11-16 | O repositório local usa o e-mail `noreply` do GitHub da executora. Conferir o autor antes de cada push. |
+| R-05 | **Plugin Ponytail não instalado.** A sessão de bootstrap não podia executar os comandos `/plugin`; foi usado o adaptador oficial `AGENTS.md`. O plugin executa hooks em Node.js (o Node não estava instalado) e tem opções de registro local e de webhook. | Decidido em 2026-11-16 — usar o adaptador `AGENTS.md` (commit `96608e0`) e seguir as regras do nível `full` | Instalar o plugin continua opcional: a executora digita os dois comandos `/plugin` na caixa de mensagem do Claude Code; revisar as opções do plugin (webhook vazio = nada sai da máquina, segundo a descrição do próprio plugin; não verificado em execução). O Node.js foi instalado em 2026-11-16. |
+| R-06 | **Licença indefinida em repositório público.** | Aberto | Proprietário decide (ver `LICENSE-STATUS.md`). |
+| R-07 | **"Uso estritamente pessoal e privado" × repositório público.** O master prompt (seções 2 e 8) baseia a análise do uso da assinatura Claude Pro no caráter privado do programa; o código-fonte, porém, ficará público. Publicar código não é o mesmo que distribuir um serviço, mas a pesquisa sobre termos do provedor deve considerar os dois fatos. | Aberto — o proprietário decidiu em 2026-11-16 seguir com o repositório público e manter o risco registrado | Avaliar tecnicamente na Fase 0, na frente "IA e provedores". |
+| R-08 | **Ambiente Cloud não acessa o MSFS local.** Testes reais de SimConnect, extração, áudio e cockpit exigem sessão local no computador com o simulador. | Conhecido (pre-flight, seção 4) | Planejar as fases separando o que é testável com mocks do que exige o simulador. |
+
+## B. Técnicos — a investigar na Fase 0 (nenhum verificado ainda)
+
+| ID | Pergunta | Frente |
+|---|---|---|
+| Q-01 | O SimConnect Facilities do MSFS 2020 entrega tudo o que é necessário (frequências, TAXI_POINT/TAXI_PATH/TAXI_NAME/TAXI_PARKING, hold short, procedimentos)? Em que versão do simulador/SDK cada item ficou disponível? | SimConnect e SDK |
+| Q-02 | Quais SimVars de rádio (COM ACTIVE FREQ IDENT/TYPE, COM RECEIVE/TRANSMIT, etc.) funcionam de fato no MSFS 2020 e em aeronaves de terceiros? | SimConnect e SDK |
+| Q-03 | Como identificar qual pacote prevalece quando um addon substitui um aeroporto padrão? Existe forma sustentável sem engenharia reversa de BGL? Quais são os riscos e permissões? | Extração de conteúdo |
+| Q-04 | Como localizar a instalação e os pacotes nas diferentes modalidades (Microsoft Store, Steam, caminho personalizado)? | Extração de conteúdo |
+| Q-05 | O MSFS 2020 expõe limites de setores/espaço aéreo suficientes para a lógica de Center/Approach? Se não, qual alternativa respeita o ADR-0001? | Arquitetura ATC |
+| Q-06 | É permitido e tecnicamente adequado usar a assinatura Claude Pro (Claude Code CLI headless / Agent SDK) como backend de um aplicativo local próprio? Quais limites de uso, latência e riscos contratuais? Responder às dez perguntas da seção 8.1 do master prompt com a documentação oficial atual. | IA e provedores |
+| Q-07 | A latência ponta a ponta (STT → IA → TTS) é aceitável para comunicação por rádio com cada opção de provedor? | IA / áudio |
+| Q-08 | Quais motores de STT/TTS têm bom desempenho em fraseologia aeronáutica em inglês e português, rodando ao lado do simulador, e com licença compatível? | Áudio |
+| Q-09 | Quais provedores de tráfego real têm API oficial e termos que permitem este uso? Qual função de AI Objects do SimConnect representa melhor aeronaves externas? Como evitar duplicar o tráfego nativo? | Tráfego |
+| Q-10 | Quais fontes de cartas permitem exibição ou link em um aplicativo próprio (AISWEB, Navigraph, FAA) e em que condições? | Cartas opcionais |
+| Q-11 | Qual framework de UI combina melhor com SimConnect gerenciado, atalhos globais/PTT e janela sempre visível? | Windows/UI |
+| Q-12 | Quanta documentação do SDK vale só para o MSFS 2024? Toda referência deve ter a versão conferida. | Todas |
+
+## C. Dependências externas
+
+SDK do MSFS 2020/SimConnect; provedores de IA e seus termos; motores e vozes de STT/TTS e suas licenças; provedores de dados de tráfego; fontes de cartas; skill Ponytail (MIT).

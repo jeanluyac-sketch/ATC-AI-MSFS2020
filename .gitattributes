@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+# Arquivos que o Windows/Visual Studio esperam em CRLF
+*.sln text eol=crlf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.cs text diff=csharp
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.wav binary
+*.db binary
