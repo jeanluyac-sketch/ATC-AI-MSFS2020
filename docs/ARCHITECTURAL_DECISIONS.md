@@ -153,7 +153,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 
 ## ADR-0016 — Voz: Whisper local em CPU, Piper como processo separado, destinatário por botão de PTT
 
-- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — escolha final de modelo e voz depende de teste A/B com frases ATC sintéticas e do simulador em execução
+- **Estado:** **itens 1 e 2 substituídos pelo ADR-0021 (2026-12-24).** Antes: aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — escolha final de modelo e voz depende de teste A/B com frases ATC sintéticas e do simulador em execução
 - **Contexto:** o master prompt pede STT/TTS locais ou em nuvem, vozes por estação, efeitos VHF e seleção confiável entre ATC e PM (seções 9 e 10). Fonte: R06.
 - **Alternativas:** STT por whisper.cpp/Whisper.net, faster-whisper (Python), sherpa-onnx (Parakeet) ou nuvem; TTS por Piper, Kokoro, XTTS-v2, nuvem ou voz do Windows; destinatário por dois botões de PTT, palavra de ativação ou classificação por conteúdo.
 - **Decisão:**
@@ -207,6 +207,38 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
   - O SimConnect é usado pela biblioteca nativa, carregada em tempo de execução; não há dependência do SDK para compilar.
 - **Justificativa:** não há coletor de lixo nem máquina virtual na memória; o compilador garante a separação dos módulos (o Cargo recusa ciclos) e a regra "só a camada de permissões escreve no simulador" (`ApprovedCommand` sem construtor público), que em C# dependeriam de testes de arquitetura.
 - **Consequências:** o ADR-0012 (processo único, escritor único) continua valendo para o núcleo, com a exceção da voz (ADR-0021); a regra "só `Contracts`" do doc 02 §3 vira o grafo de dependências do doc 19 §2; chamadas ao Windows e ao SimConnect exigem blocos `unsafe`, restritos a módulos marcados. O SDK oficial da Anthropic para Rust está em beta e traz um runtime assíncrono: o adaptador de IA usa HTTPS direto, exceção registrada aqui pelo critério de memória.
+
+## ADR-0021 — Voz: sherpa-onnx em processo sob demanda; Parakeet (EN), FastConformer (PT) e Supertonic 2
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24). Substitui os itens 1 e 2 do ADR-0016 (motores de STT e TTS); os itens 3 a 5 continuam. **Pendência do proprietário:** licença não comercial do modelo de português (abaixo).
+- **Contexto:** voz local, gratuita e com pouca RAM. O ADR-0016 deixava a escolha final para um teste comparativo, agora feito.
+- **Alternativas medidas:** STT: Parakeet 110M, Moonshine base e tiny, Kroko, Vosk small e Whisper base (inglês); FastConformer e Whisper base (português). TTS: Supertonic 2 e 3, Piper.
+- **Medição** (máquina de desenvolvimento, 2026-12-24; 24 áudios sintéticos por idioma, 8 frases ATC; item crítico = dígito, milhar, decimal, lado da pista ou letra fonética; tempos sob carga, só para comparação):
+
+  | STT | Pico de memória | Itens críticos, áudio limpo | Com ruído de rádio | Licença do modelo |
+  |---|---|---|---|---|
+  | **Parakeet 110M EN + vocabulário** | ~230 MB | 183/189 | 173/189 | CC BY 4.0 |
+  | Moonshine base EN | 351 MB | 181/189 | 169/189 | MIT |
+  | Whisper base EN | 370 MB | 179/189 | 168/189 | MIT |
+  | Kroko EN | 170 MB | 164/189 | 159/189 | CC BY-SA |
+  | **FastConformer PT + vocabulário** | ~225 MB | 137/147 | 129/147 | **CC BY-NC 4.0** |
+  | Whisper base PT | 368 MB | 114/147 | 82/147 | MIT |
+
+  | TTS | Pico de memória | Vozes | Licença |
+  |---|---|---|---|
+  | **Supertonic 2** | ~200 MB | 10, as mesmas em EN e PT | OpenRAIL (modelo), MIT (pacote) |
+  | Supertonic 3 | ~264 MB | 10 | OpenRAIL |
+  | Piper | ~166 MB | 904 EN; 1 por modelo em PT | CC BY 4.0 / CC0; o fonetizador saiu da sherpa-onnx 2.x |
+
+  STT e TTS juntos no mesmo processo: pico de 371 MB (EN) e 408 MB (PT).
+- **Decisão:**
+  1. Um executável separado, `atc-voice.exe`, com a biblioteca sherpa-onnx (Apache-2.0) carregada em tempo de execução. Nasce no primeiro uso, carrega só o idioma ativo e **termina depois de 90 s sem fala**, devolvendo toda a memória.
+  2. STT com busca `modified_beam_search` e vocabulário do turno (estações, vias, indicativo, termos do idioma), pontuação 1,5, **sem dígitos** na lista: com dígitos, os modelos entraram em repetição perigosa.
+  3. TTS Supertonic 2, 5 passos. A variedade de vozes vem de voz × velocidade × leve mudança de tom, fixas por estação.
+  4. O efeito de rádio vai só na saída; o microfone vai limpo para o STT (o filtro reduziu o acerto de todos os modelos).
+  5. Modelos e biblioteca são baixados pelo usuário, do endereço oficial, com SHA-256 conferido. Nada disso entra no repositório.
+- **Justificativa:** o melhor acerto por MB nos dois idiomas; uma só biblioteca para tudo; memória ocupada só enquanto se fala.
+- **Consequências:** a primeira fala depois do silêncio espera a carga do modelo (~2 s, medido sob carga); o carregamento começa quando o botão de falar desce. O modelo de português **não pode ser usado comercialmente**; o alternativo livre medido (Whisper base) acerta bem menos. Voz humana real não foi testada: os áudios da medição são sintéticos.
 
 ## ADR-0022 — Persistência da v0.1: arquivos JSON por aeroporto e por voo, sem SQLite
 

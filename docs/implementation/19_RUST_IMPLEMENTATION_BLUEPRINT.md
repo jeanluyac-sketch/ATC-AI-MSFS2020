@@ -340,7 +340,7 @@ Biblioteca (testável sem janela) + `main.rs`.
 
 Linha de comando: `atc-ai` (janela), `atc-ai --demo` (abre já no simulador de demonstração), `atc-ai --headless-demo [--scale N]` (voo completo sem janela nem voz, imprime a transcrição, código 0 se chegou ao estacionamento), `atc-ai --memory` (imprime memória própria e do processo de voz e sai).
 
-Voz por estação: `voice = fnv1a(station.id) % n_vozes`; mesma estação, mesma voz, sempre.
+Voz por estação: um resumo (`fnv1a`) do id da estação escolhe voz (10), velocidade (0,95 a 1,10) e tom (−5 % a +5 %, por reamostragem na reprodução); mesma estação, mesma voz, sempre.
 
 ### 9.1 Desenho da janela
 
