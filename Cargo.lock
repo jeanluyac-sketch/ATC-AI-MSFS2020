@@ -368,6 +368,8 @@ version = "0.1.0"
 dependencies = [
  "atc-contracts",
  "libloading 0.9.1",
+ "serde_json",
+ "ureq",
  "windows",
 ]
 

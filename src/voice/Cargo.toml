@@ -10,4 +10,11 @@ workspace = true
 [dependencies]
 atc-contracts.workspace = true
 libloading.workspace = true
-windows = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+serde_json.workspace = true
+ureq.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Security_Cryptography",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
