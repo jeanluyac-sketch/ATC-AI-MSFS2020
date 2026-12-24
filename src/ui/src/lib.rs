@@ -511,9 +511,11 @@ impl Lists {
             sync(&self.radios, new);
         }
         if old.is_none_or(|o| o.strips != m.strips) {
+            // The model lists the oldest first; the window shows the newest first.
             let (open, done): (Vec<_>, Vec<_>) = m
                 .strips
                 .iter()
+                .rev()
                 .partition(|s| s.state == StripState::Pending);
             let data = |list: Vec<&Strip>| -> Vec<StripData> {
                 list.into_iter().map(|s| strip_data(s, m)).collect()
@@ -523,6 +525,7 @@ impl Lists {
             let pending = m
                 .strips
                 .iter()
+                .rev()
                 .filter(|s| s.state == StripState::Pending)
                 .flat_map(|s| &s.items)
                 .find(|i| matches!(i.check, ItemCheck::Pending | ItemCheck::Wrong));
@@ -752,6 +755,7 @@ fn strip_data(s: &Strip, m: &UiModel) -> StripData {
 fn assigned_squawk(m: &UiModel) -> Option<u16> {
     m.strips
         .iter()
+        .rev()
         .filter(|s| s.state != StripState::Superseded)
         .flat_map(|s| &s.items)
         .find(|i| {

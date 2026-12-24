@@ -22,7 +22,7 @@ fn main() -> Result<(), String> {
         .first()
         .filter(|a| !a.starts_with("--"))
         .map_or("taxi", |a| a);
-    let model = Arc::new(match scene {
+    let mut model = match scene {
         "idle" => idle(),
         "taxi" | "compact" => taxi(),
         "flight" => flight(),
@@ -31,7 +31,10 @@ fn main() -> Result<(), String> {
             ..taxi()
         },
         other => return Err(format!("unknown scene: {other}")),
-    });
+    };
+    // The scenes are written newest first; the model lists the oldest first.
+    model.strips.reverse();
+    let model = Arc::new(model);
     let settings = Settings {
         compact: scene == "compact",
         ui_scale: option("--scale")
