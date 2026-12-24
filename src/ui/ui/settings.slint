@@ -1,0 +1,258 @@
+import { AboutSlint } from "std-widgets.slint";
+import { T, Txt, Num, Btn, Options, Check, Field, Mark, KeyScroll } from "theme.slint";
+import { App, Cfg } from "data.slint";
+
+component Section inherits Rectangle {
+    in property <string> title;
+    background: T.panel;
+    border-width: 1px;
+    border-color: T.line;
+    border-radius: 3px;
+    VerticalLayout {
+        padding: T.f(12);
+        spacing: T.f(8);
+        Txt { text: root.title; font-weight: 700; font-size: T.f(15); }
+        @children
+    }
+}
+
+component Help inherits Txt {
+    color: T.dim;
+    font-size: T.f(12);
+    wrap: word-wrap;
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> label;
+    spacing: T.f(8);
+    Txt { text: root.label; width: T.f(150); wrap: word-wrap; }
+    @children
+}
+
+component KeyBind inherits Line {
+    in property <string> key;
+    in property <bool> radio;
+    property <bool> waiting;
+    property <string> error;
+    Rectangle {
+        horizontal-stretch: 1;
+        min-height: T.f(28);
+        border-radius: 3px;
+        border-width: catch.has-focus ? 2px : 1px;
+        border-color: catch.has-focus ? T.amber : T.line;
+        background: T.bg;
+        catch := FocusScope {
+            focus-on-tab-navigation: false;
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.repeat) { return accept; }
+                if (e.text != Key.Escape && !Cfg.bind-key(root.radio, e.text)) {
+                    root.error = "Essa tecla não serve. Tente outra.";
+                    return accept;
+                }
+                root.error = "";
+                change.focus();
+                accept
+            }
+            changed has-focus => { root.waiting = self.has-focus; }
+        }
+        Txt {
+            x: T.f(8);
+            text: root.waiting ? (root.error != "" ? root.error : "Aperte a tecla… (Esc cancela)") : root.key;
+            color: root.waiting ? T.amber : T.text;
+        }
+    }
+    change := Btn { text: "Trocar tecla"; clicked => { catch.focus(); } }
+}
+
+component Percent inherits Line {
+    in-out property <float> value;
+    Btn { text: "−"; accessible-label: "Diminuir " + root.label; clicked => { root.value = max(0, round(root.value * 10 - 1) / 10); Cfg.save(); } }
+    Num { text: round(root.value * 100) + " %"; width: T.f(48); horizontal-alignment: center; font-size: T.f(15); }
+    Btn { text: "+"; accessible-label: "Aumentar " + root.label; clicked => { root.value = min(1, round(root.value * 10 + 1) / 10); Cfg.save(); } }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+component Page inherits FocusScope {
+    in property <string> title;
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    init => { self.focus(); }
+    key-pressed(e) => {
+        if (e.text == Key.Escape) { App.page = 0; return accept; }
+        if (e.text == Key.PageDown) { view.page(-1); return accept; }
+        if (e.text == Key.PageUp) { view.page(1); return accept; }
+        reject
+    }
+    Rectangle { background: T.bg; }
+    VerticalLayout {
+        padding: T.f(12);
+        spacing: T.f(10);
+        HorizontalLayout {
+            spacing: T.f(12);
+            Txt { text: root.title; font-size: T.f(20); font-weight: 700; }
+            Txt { text: App.page == 1 ? "Page Up e Page Down rolam a tela" : ""; color: T.dim; font-size: T.f(12); horizontal-stretch: 1; overflow: elide; }
+            Btn { text: "Voltar (Esc)"; clicked => { App.page = 0; } }
+        }
+        view := KeyScroll { @children }
+    }
+}
+
+export component SettingsPage inherits Page {
+    title: "Configurações";
+    HorizontalLayout {
+        spacing: T.f(10);
+        VerticalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 1px;
+            spacing: T.f(10);
+            alignment: start;
+            Section {
+                title: "Voz";
+                Help { text: "Segure a tecla enquanto fala e solte quando terminar."; }
+                KeyBind { label: "Falar no rádio"; radio: true; key: Cfg.ptt-radio; }
+                KeyBind { label: "Falar com o copiloto"; radio: false; key: Cfg.ptt-intercom; }
+                Line {
+                    label: "Microfone";
+                    Field { hint: "Padrão do Windows"; text <=> Cfg.input-device; horizontal-stretch: 1; committed => { Cfg.save(); } }
+                }
+                Line {
+                    label: "Saída de som";
+                    Field { hint: "Padrão do Windows"; text <=> Cfg.output-device; horizontal-stretch: 1; committed => { Cfg.save(); } }
+                }
+                Help { text: "Para usar outro aparelho, escreva o nome dele como aparece nas configurações de som do Windows."; }
+                Percent { label: "Volume"; value <=> Cfg.volume; }
+                Percent { label: "Som de rádio"; value <=> Cfg.radio-effect; }
+                Help { text: "0 % deixa a voz limpa; 100 % deixa a voz chiada, como num rádio de verdade."; }
+            }
+            Section {
+                title: "Jeito de falar";
+                VerticalLayout {
+                    spacing: T.f(6);
+                    alignment: start;
+                    for l[i] in ["Internacional, em inglês (OACI)", "Estados Unidos, em inglês (FAA)", "Brasil, em português (DECEA)"]: HorizontalLayout {
+                        alignment: start;
+                        Btn { text: l; option: true; selected: Cfg.profile == i; clicked => { Cfg.profile = i; Cfg.save(); } }
+                    }
+                }
+                Help { text: "O idioma dos controladores segue esta escolha."; }
+            }
+            Section {
+                title: "Simulador";
+                Line {
+                    label: "Altitude de transição";
+                    Field { hint: "Opcional, em pés"; text <=> Cfg.transition-alt; horizontal-stretch: 1; committed => { Cfg.save(); } }
+                }
+                Help { text: "Acima dela, as altitudes viram níveis de voo. O simulador não informa esse número; deixe vazio se não souber."; }
+                Line {
+                    label: "SimConnect.dll";
+                    Field { hint: "Procurar sozinho"; text <=> Cfg.simconnect-path; horizontal-stretch: 1; committed => { Cfg.save(); } }
+                }
+                Help { text: "É a peça que liga este aplicativo ao MSFS 2020. Só preencha o caminho se a ligação não for encontrada."; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            preferred-width: 1px;
+            spacing: T.f(10);
+            alignment: start;
+            Section {
+                title: "Plano de voo";
+                Line {
+                    label: "Origem";
+                    Field { hint: "Código do aeroporto"; text <=> Cfg.plan-from; horizontal-stretch: 1; }
+                }
+                Line {
+                    label: "Destino";
+                    Field { hint: "Código do aeroporto"; text <=> Cfg.plan-to; horizontal-stretch: 1; }
+                }
+                Line {
+                    label: "Tipo de voo";
+                    Options { labels: ["IFR", "VFR"]; current: Cfg.plan-ifr ? 0 : 1; picked(i) => { Cfg.plan-ifr = i == 0; } }
+                    Rectangle { }
+                }
+                Help { text: "IFR: guiado pelos instrumentos e pelos controladores. VFR: guiado pelo que se vê lá fora."; }
+                Line {
+                    label: "Altitude de cruzeiro";
+                    Field { hint: "Em pés, por exemplo 9000"; text <=> Cfg.plan-cruise; horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: T.f(8);
+                    Btn { text: "Usar este plano"; fill: T.amber; ink: T.ink; bold: true; clicked => { App.plan-error = App.set-plan(Cfg.plan-from, Cfg.plan-to, Cfg.plan-ifr, Cfg.plan-cruise); } }
+                    Txt { text: App.plan-error; color: T.amber; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+            }
+            Section {
+                title: "Copiloto";
+                for l[i] in [
+                    { t: "0: só avisa", d: "Avisa você pelo interfone. Não fala no rádio." },
+                    { t: "1: ajuda no rádio", d: "Também fala com o controlador quando você pede." },
+                    { t: "2: ajuda na cabine", d: "Também propõe frequências e o código do transponder. Você aceita ou recusa cada uma." },
+                    { t: "3: ajuda ampliada", d: "Nesta versão funciona igual ao nível 2." },
+                ]: HorizontalLayout {
+                    spacing: T.f(8);
+                    VerticalLayout {
+                        alignment: center;
+                        width: T.f(150);
+                        Btn { text: l.t; option: true; selected: Cfg.pm-level == i; clicked => { Cfg.set-pm-level(i); } }
+                    }
+                    Help { text: l.d; horizontal-stretch: 1; min-height: T.f(34); }
+                }
+                Check { text: "O copiloto coteja por mim"; checked: Cfg.pm-reads-back; toggled => { Cfg.pm-reads-back = !Cfg.pm-reads-back; Cfg.save(); } }
+                Help { text: "Cotejar é repetir a instrução para o controlador confirmar que você entendeu. Vale do nível 1 em diante."; }
+            }
+            Section {
+                title: "Inteligência artificial (opcional)";
+                Check { text: "Usar IA para frases mais naturais"; checked: Cfg.ai-enabled; toggled => { Cfg.ai-enabled = !Cfg.ai-enabled; Cfg.save(); } }
+                Help { text: "Precisa de internet e de uma chave da Anthropic, cobrada à parte. Sem ela, tudo continua funcionando."; }
+                HorizontalLayout {
+                    spacing: T.f(8);
+                    key := Field { hint: "Cole a chave aqui"; secret: true; horizontal-stretch: 1; accepted => { store.clicked(); } }
+                    store := Btn {
+                        text: "Guardar chave";
+                        clicked => {
+                            if (key.text != "") { Cfg.set-api-key(key.text); key.text = ""; note.text = "Chave enviada para o cofre de senhas do Windows."; }
+                        }
+                    }
+                    Btn { text: "Apagar chave"; clicked => { key.text = ""; Cfg.clear-api-key(); note.text = "Pedido para apagar a chave enviado."; } }
+                }
+                note := Help { text: "Por segurança, a chave some deste campo assim que é guardada."; }
+            }
+            Section {
+                title: "Janela";
+                Check { text: "Manter sempre por cima das outras janelas"; checked: Cfg.always-on-top; toggled => { Cfg.always-on-top = !Cfg.always-on-top; Cfg.save(); } }
+                Line {
+                    label: "Tamanho do texto";
+                    Btn { text: "−"; accessible-label: "Diminuir o texto"; clicked => { Cfg.scale = max(0.8, round(Cfg.scale * 10 - 1) / 10); Cfg.save(); } }
+                    Num { text: round(Cfg.scale * 100) + " %"; width: T.f(48); horizontal-alignment: center; font-size: T.f(15); }
+                    Btn { text: "+"; accessible-label: "Aumentar o texto"; clicked => { Cfg.scale = min(1.5, round(Cfg.scale * 10 + 1) / 10); Cfg.save(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}
+
+export component AboutPage inherits Page {
+    title: "Sobre";
+    VerticalLayout {
+        spacing: T.f(12);
+        alignment: start;
+        Txt { text: "ATC AI para MSFS 2020"; font-size: T.f(22); font-weight: 700; }
+        Txt { text: "Versão " + App.version; }
+        HorizontalLayout {
+            spacing: T.f(8);
+            VerticalLayout { alignment: center; Mark { kind: 4; ink: T.amber; } }
+            Txt { text: "Somente para simulação. Nunca use em voo real."; color: T.amber; font-weight: 700; horizontal-stretch: 1; }
+        }
+        Section {
+            title: "Vozes";
+            if App.voice-credits.length == 0: Help { text: "A lista de créditos das vozes ainda não foi preenchida nesta versão."; }
+            for c in App.voice-credits: Txt { text: c; wrap: word-wrap; }
+        }
+        Section {
+            title: "Janela feita com";
+            HorizontalLayout { alignment: start; AboutSlint { width: 280px; } }
+        }
+    }
+}

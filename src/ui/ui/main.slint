@@ -1,0 +1,707 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+import { T, Txt, Num, Btn, Field, Mark, Ptt, KeyScroll } from "theme.slint";
+import { App, Cfg, StripData, RadioData, CueData } from "data.slint";
+import { SettingsPage, AboutPage } from "settings.slint";
+export { App, Cfg, T }
+
+component Heading inherits Txt {
+    color: T.dim;
+    font-size: T.f(12);
+    font-weight: 700;
+}
+
+component Conn inherits HorizontalLayout {
+    spacing: T.f(6);
+    VerticalLayout {
+        alignment: center;
+        if App.conn == 2: Rectangle { width: T.f(10); height: T.f(10); border-radius: self.width / 2; background: App.stopped ? white : T.green; }
+        if App.conn < 2: Rectangle { width: T.f(10); height: T.f(10); border-radius: self.width / 2; border-width: 2px; border-color: App.stopped ? white : T.dim; }
+        if App.conn == 3: Mark { kind: 4; ink: App.stopped ? white : T.amber; }
+    }
+    Txt { text: App.conn-text; color: App.stopped ? white : T.text; overflow: elide; horizontal-stretch: 1; }
+}
+
+component StopBtn inherits Btn {
+    text: App.stopped ? "▶ Retomar" : "■ PARAR";
+    accessible-label: App.stopped ? "Retomar" : "Parar tudo";
+    fill: App.stopped ? white : T.red;
+    ink: App.stopped ? T.ink : white;
+    bold: true;
+    clicked => { if (App.stopped) { App.resume(); } else { App.stop(); } }
+}
+
+component TopBar inherits Rectangle {
+    property <color> ink: App.stopped ? white : T.text;
+    property <color> button: App.stopped ? T.red.darker(30%) : T.line;
+    height: T.f(44);
+    background: App.stopped ? T.red : T.panel;
+    HorizontalLayout {
+        padding: T.f(7); padding-left: T.f(12); padding-right: T.f(12);
+        spacing: T.f(14);
+        Conn { horizontal-stretch: 0; max-width: T.f(260); }
+        if App.callsign != "": Num { text: App.callsign; font-size: T.f(18); font-weight: 700; color: root.ink; }
+        if !App.stopped && App.conn != 0: Txt { text: App.phase; font-weight: 700; overflow: elide; color: root.ink; }
+        if App.stopped: Txt { text: "PARADO: nada é falado nem mexido"; font-weight: 700; overflow: elide; color: white; }
+        if App.airport != "" && !App.stopped: Num { text: App.airport; font-size: T.f(16); color: root.ink; }
+        Rectangle { horizontal-stretch: 1; }
+        HorizontalLayout {
+            spacing: T.f(6);
+            Btn { text: "Compacto"; fill: root.button; ink: root.ink; clicked => { App.toggle-compact(); } }
+            Btn { text: "Configurações"; fill: root.button; ink: root.ink; clicked => { App.page = App.page == 1 ? 0 : 1; } }
+            Btn { text: "Sobre"; fill: root.button; ink: root.ink; clicked => { App.page = App.page == 2 ? 0 : 2; } }
+            StopBtn { }
+        }
+    }
+}
+
+component DemoBar inherits Rectangle {
+    height: T.f(36);
+    HorizontalLayout {
+        padding: T.f(4); padding-left: T.f(12); padding-right: T.f(12);
+        spacing: T.f(6);
+        Txt { text: "DEMONSTRAÇÃO: aeroportos fictícios"; color: T.amber; font-weight: 700; overflow: elide; horizontal-stretch: 1; }
+        Txt { text: "Velocidade do tempo"; color: T.dim; }
+        for s in [1, 4, 15, 60]: Btn {
+            text: s + "×";
+            option: true;
+            selected: App.time-scale == s;
+            clicked => { App.set-time-scale(s); }
+        }
+    }
+}
+
+component AlertBar inherits Rectangle {
+    in property <string> text;
+    background: T.amber;
+    HorizontalLayout {
+        padding: T.f(5); padding-left: T.f(12); padding-right: T.f(12);
+        spacing: T.f(8);
+        VerticalLayout { alignment: center; Mark { kind: 4; } }
+        Txt { text: root.text; color: T.ink; font-weight: 700; wrap: word-wrap; horizontal-stretch: 1; }
+    }
+}
+
+component OpenStrip inherits Rectangle {
+    in property <StripData> d;
+    background: T.paper;
+    border-radius: 2px;
+    HorizontalLayout {
+        Rectangle {
+            width: T.f(46);
+            Num { text: root.d.role; color: T.ink; font-size: T.f(17); font-weight: 700; }
+            Rectangle { x: parent.width - 1px; width: 1px; background: T.paper-line; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: T.f(7); padding-top: T.f(5); padding-bottom: T.f(5);
+                Txt { text: root.d.title; color: T.ink; font-weight: 700; font-size: T.f(14); wrap: word-wrap; }
+                Txt { text: root.d.station; color: T.paper-dim; font-size: T.f(11); overflow: elide; }
+            }
+            for l in root.d.lines: VerticalLayout {
+                Rectangle { height: 1px; background: T.paper-line; }
+                HorizontalLayout {
+                    for it[i] in l.items: HorizontalLayout {
+                        horizontal-stretch: 1;
+                        preferred-width: 1px;
+                        min-width: 0px;
+                        Rectangle { width: i == 0 ? 0px : 1px; background: T.paper-line; }
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding: T.f(7); padding-top: T.f(3); padding-bottom: T.f(3);
+                            spacing: T.f(4);
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Txt { text: it.label; color: T.paper-dim; font-size: T.f(10); overflow: elide; }
+                                Num { text: it.value; color: T.ink; font-size: T.f(19); font-weight: 600; wrap: word-wrap; }
+                            }
+                            VerticalLayout { alignment: center; Mark { kind: it.check; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component OldStrip inherits HorizontalLayout {
+    in property <StripData> d;
+    height: T.f(22);
+    spacing: T.f(6);
+    VerticalLayout {
+        alignment: center;
+        width: T.f(14);
+        if !root.d.superseded: Mark { kind: 1; }
+        if root.d.superseded: Rectangle { height: 1.5px; background: T.dim; }
+    }
+    Num { text: root.d.role; color: T.dim; width: T.f(34); font-size: T.f(12); }
+    Txt { text: root.d.summary; color: T.dim; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; }
+}
+
+component Strips inherits Rectangle {
+    background: T.bg;
+    VerticalLayout {
+        padding: T.f(8);
+        spacing: T.f(6);
+        Heading { text: "FICHAS"; }
+        KeyScroll {
+            spacing: T.f(8);
+            tab-stop: true;
+            if App.open-strips.length + App.old-strips.length == 0: Txt {
+                text: "Aqui aparece cada autorização do controlador. Ela ganha um visto quando você a repete certo.";
+                color: T.dim; wrap: word-wrap; vertical-alignment: top;
+            }
+            for s in App.open-strips: OpenStrip { d: s; }
+            VerticalLayout { for s in App.old-strips: OldStrip { d: s; } }
+        }
+    }
+}
+
+component Shape inherits Path {
+    x: 0; y: 0;
+    width: 100%; height: 100%;
+    viewbox-width: self.width / 1px;
+    viewbox-height: self.height / 1px;
+}
+
+component MapView inherits Rectangle {
+    clip: true;
+    init => { App.map-w = self.width; App.map-h = self.height; }
+    changed width => { App.map-w = self.width; }
+    changed height => { App.map-h = self.height; }
+    Shape { commands: App.map-taxiways; stroke: #56606E; stroke-width: 2px; }
+    Shape { commands: App.map-runways; fill: #A9B1BB; }
+    Shape { commands: App.map-holds; stroke: T.amber.with-alpha(0.55); stroke-width: 2px; }
+    Shape { commands: App.map-route; stroke: T.cyan; stroke-width: 4px; }
+    Shape { commands: App.map-stop; stroke: T.amber; stroke-width: 6px; }
+    for l in App.stand-names: Num { x: l.x - self.width / 2; y: l.y - self.height / 2; text: l.text; color: T.dim; font-size: T.f(11); }
+    for l in App.runway-names: Rectangle {
+        x: l.x - self.width / 2; y: l.y - self.height / 2;
+        width: rn.preferred-width + T.f(8); height: T.f(20);
+        background: T.red.darker(30%);
+        border-radius: 2px;
+        rn := Num { text: l.text; color: white; font-size: T.f(14); font-weight: 700; }
+    }
+    for l in App.taxiway-names: Rectangle {
+        x: l.x - self.width / 2; y: l.y - self.height / 2;
+        width: max(tn.preferred-width + T.f(8), self.height); height: T.f(18);
+        background: T.amber;
+        border-radius: 2px;
+        tn := Num { text: l.text; color: black; font-size: T.f(13); font-weight: 700; }
+    }
+    for s in App.traffic: Path {
+        x: s.x - self.width / 2; y: s.y - self.height / 2;
+        width: 20px; height: 20px;
+        viewbox-width: 20; viewbox-height: 20;
+        commands: s.commands; fill: T.bg; stroke: T.text; stroke-width: 1.5px;
+    }
+    for s in App.aircraft: Path {
+        x: s.x - self.width / 2; y: s.y - self.height / 2;
+        width: 28px; height: 28px;
+        viewbox-width: 28; viewbox-height: 28;
+        commands: s.commands; fill: white; stroke: T.bg; stroke-width: 1.5px;
+    }
+    Txt { x: T.f(10); y: T.f(6); text: "N ↑"; color: T.dim; font-weight: 700; }
+}
+
+component Big inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> size: 44;
+    horizontal-stretch: 1;
+    Txt { text: root.label; color: T.dim; horizontal-alignment: center; }
+    Num { text: root.value; font-size: T.f(root.size); horizontal-alignment: center; }
+}
+
+component FlightView inherits Rectangle {
+    VerticalLayout {
+        padding: T.f(14);
+        spacing: T.f(18);
+        alignment: center;
+        if App.dest-nm != "": HorizontalLayout {
+            Big { label: "Milhas náuticas até o destino"; value: App.dest-nm; }
+            Big { label: "Rumo até o destino"; value: App.dest-bearing; }
+        }
+        if App.dest-nm == "": Txt {
+            text: App.conn == 2 ? "Sem destino localizado. Preencha o plano de voo para ver a distância e o rumo."
+                : App.conn == 1 ? "Procurando o simulador… Abra um voo no MSFS 2020."
+                : "Sem ligação com o simulador.";
+            color: T.dim; wrap: word-wrap; horizontal-alignment: center;
+        }
+        if App.conn == 3: HorizontalLayout { alignment: center; Btn { text: "Ligar de novo"; clicked => { App.connect(); } } }
+        if App.has-aircraft: HorizontalLayout {
+            Big { label: "Altitude"; value: App.altitude; size: 22; }
+            Big { label: "Velocidade no solo"; value: App.speed; size: 22; }
+            Big { label: "Proa atual"; value: App.heading; size: 22; }
+        }
+        if App.step >= 0: VerticalLayout {
+            spacing: T.f(6);
+            HorizontalLayout {
+                spacing: T.f(3);
+                for n[i] in 9: VerticalLayout {
+                    height: T.f(12);
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: T.f(i == App.step ? 12 : 6);
+                        background: i == App.step ? T.amber : i < App.step ? T.dim : T.line;
+                    }
+                }
+            }
+            HorizontalLayout {
+                Txt { text: "Portão"; color: T.dim; font-size: T.f(11); }
+                Txt { text: App.phase; font-weight: 700; horizontal-alignment: center; horizontal-stretch: 1; }
+                Txt { text: "Chegada"; color: T.dim; font-size: T.f(11); }
+            }
+        }
+    }
+}
+
+component Centre inherits Rectangle {
+    background: T.panel;
+    border-width: 1px;
+    border-color: T.line;
+    VerticalLayout {
+        padding: 1px;
+        HorizontalLayout {
+            padding: T.f(6); padding-left: T.f(10);
+            spacing: T.f(8);
+            Heading { text: App.has-map ? "MAPA" : "VOO"; }
+            Txt { text: App.plan; horizontal-stretch: 1; overflow: elide; }
+            if App.has-map: Btn { text: "−"; size: T.f(17); accessible-label: "Afastar o mapa"; clicked => { App.zoom = max(0.5, App.zoom / 1.5); } }
+            if App.has-map: Btn { text: "+"; size: T.f(17); accessible-label: "Aproximar o mapa"; clicked => { App.zoom = min(16, App.zoom * 1.5); } }
+            Btn { text: "Plano de voo"; clicked => { App.page = 1; } }
+        }
+        Rectangle { height: 1px; background: T.line; }
+        Rectangle {
+            vertical-stretch: 1;
+            if App.has-map: MapView { width: 100%; height: 100%; }
+            if !App.has-map: FlightView { width: 100%; height: 100%; }
+        }
+    }
+}
+
+component RadioBox inherits Rectangle {
+    in property <RadioData> d;
+    property <string> error;
+    property <string> standby: root.d.standby;
+    changed standby => { if (!entry.editing) { entry.text = self.standby; } }
+    property <bool> editing: entry.editing;
+    changed editing => { if (!self.editing) { entry.text = root.d.standby; } }
+    init => { entry.text = root.d.standby; }
+    background: T.panel;
+    border-width: 1px;
+    border-color: T.line;
+    border-radius: 3px;
+    VerticalLayout {
+        padding: T.f(8);
+        spacing: T.f(4);
+        HorizontalLayout {
+            spacing: T.f(8);
+            Num { text: "COM" + root.d.index; color: T.dim; font-size: T.f(14); font-weight: 700; }
+            Num { text: root.d.active; font-size: T.f(27); horizontal-alignment: right; horizontal-stretch: 1; color: root.d.status == 3 ? T.dim : T.text; }
+        }
+        HorizontalLayout {
+            spacing: T.f(6);
+            Txt {
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                color: root.d.status == 0 ? T.text : root.d.status == 3 ? T.dim : T.amber;
+                text: root.d.station;
+            }
+            if root.d.transmits: Txt { text: "● você fala aqui"; color: T.cyan; font-size: T.f(11); }
+            if !root.d.transmits && root.d.status != 3: Btn { text: "Falar neste"; size: T.f(11); clicked => { App.transmit-on(root.d.index); } }
+        }
+        HorizontalLayout {
+            spacing: T.f(6);
+            Txt { text: "Espera"; color: T.dim; font-size: T.f(12); }
+            entry := Field {
+                hint: "Frequência em espera do COM" + root.d.index;
+                font: T.digits;
+                size: T.f(18);
+                horizontal-stretch: 1;
+                accepted => { root.error = App.tune-standby(root.d.index, self.text) ? "" : "Use um número de 118.000 a 136.990."; }
+            }
+            Btn { text: "⇄ Trocar"; accessible-label: "Trocar ativa e espera do COM" + root.d.index; clicked => { App.swap(root.d.index); } }
+        }
+        if root.error != "": Txt { text: root.error; color: T.amber; font-size: T.f(11); wrap: word-wrap; }
+    }
+}
+
+component Radio inherits Rectangle {
+    VerticalLayout {
+        padding: T.f(8);
+        spacing: T.f(6);
+        Heading { text: "RÁDIO"; }
+        KeyScroll {
+            spacing: T.f(8);
+            VerticalLayout {
+                for r in App.radios: Rectangle {
+                    visible: r.status == 1;
+                    height: r.status == 1 ? self.preferred-height : 0px;
+                    background: T.panel;
+                    border-width: 1px;
+                    border-color: T.amber;
+                    border-radius: 3px;
+                    VerticalLayout {
+                        padding: T.f(8);
+                        spacing: T.f(4);
+                        Txt { text: "Com quem você quer falar no COM" + r.index + "?"; color: T.amber; font-weight: 700; wrap: word-wrap; }
+                        for c in r.choices: Btn { text: c.name; clicked => { App.choose(r.index, c.id); } }
+                    }
+                }
+            }
+            for p in App.proposals: Rectangle {
+                background: T.panel;
+                border-width: 1px;
+                border-color: T.amber;
+                border-radius: 3px;
+                VerticalLayout {
+                    padding: T.f(8);
+                    spacing: T.f(6);
+                    Heading { text: "O COPILOTO PROPÕE"; color: T.amber; }
+                    Txt { text: p.text; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: T.f(6);
+                        Btn { text: "Aceitar"; fill: T.amber; ink: T.ink; bold: true; horizontal-stretch: 1; clicked => { App.answer(p.id, true); } }
+                        Btn { text: "Recusar"; horizontal-stretch: 1; clicked => { App.answer(p.id, false); } }
+                    }
+                }
+            }
+            for r in App.radios: RadioBox { d: r; }
+            if App.next-freq != "": Rectangle {
+                background: T.panel;
+                border-width: 1px;
+                border-color: T.line;
+                border-radius: 3px;
+                VerticalLayout {
+                    padding: T.f(8);
+                    spacing: T.f(4);
+                    Heading { text: "PRÓXIMO"; }
+                    Txt { text: App.next-name; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: T.f(6);
+                        Num { text: App.next-freq; font-size: T.f(22); horizontal-stretch: 1; }
+                        if !App.next-tuned: Btn { text: "Sintonizar"; clicked => { App.tune-next(); } }
+                        if App.next-tuned: Txt { text: "já sintonizada"; color: T.dim; font-size: T.f(12); }
+                    }
+                }
+            }
+            if App.squawk-now != "" || App.squawk-assigned != "": Rectangle {
+                background: T.panel;
+                border-width: 1px;
+                border-color: T.line;
+                border-radius: 3px;
+                VerticalLayout {
+                    padding: T.f(8);
+                    spacing: T.f(4);
+                    Heading { text: "CÓDIGO DO TRANSPONDER"; }
+                    HorizontalLayout {
+                        spacing: T.f(6);
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Txt { text: "Pedido"; color: T.dim; font-size: T.f(11); }
+                            Num { text: App.squawk-assigned == "" ? "nenhum" : App.squawk-assigned; font-size: T.f(20); }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Txt { text: "No avião"; color: T.dim; font-size: T.f(11); }
+                            Num { text: App.squawk-now == "" ? "?" : App.squawk-now; font-size: T.f(20); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            if App.squawk-assigned != "" && App.squawk-assigned == App.squawk-now: Mark { kind: 1; }
+                            if App.squawk-assigned != "" && App.squawk-assigned != App.squawk-now: Btn { text: "Ajustar"; clicked => { App.set-squawk(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CueCard inherits Rectangle {
+    in property <CueData> d;
+    callback clicked;
+    background: ta.pressed ? T.line.darker(20%) : ta.has-hover ? T.line : T.panel;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? T.text : root.d.primary ? T.amber : T.line;
+    border-radius: 3px;
+    clip: true;
+    accessible-role: button;
+    accessible-label: root.d.title + ": " + root.d.say;
+    accessible-action-default => { root.clicked(); }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                if (!e.repeat) { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    VerticalLayout {
+        padding: T.f(8); padding-top: T.f(5); padding-bottom: T.f(5);
+        Txt { text: root.d.title; color: root.d.primary ? T.amber : T.dim; font-weight: 700; font-size: T.f(12); overflow: elide; }
+        Txt {
+            text: "“" + root.d.say + "”";
+            font-size: T.f(root.d.primary ? 15 : 12);
+            wrap: word-wrap;
+            overflow: elide;
+            vertical-alignment: top;
+            vertical-stretch: 1;
+            min-height: 0px;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component LogView inherits Rectangle {
+    property <bool> follow: true;
+    property <length> end: min(0px, sv.visible-height - sv.content-height);
+    changed end => { if (root.follow) { sv.content-y = root.end; } }
+    function scroll(d: length) {
+        sv.content-y = max(root.end, min(0px, sv.content-y + d));
+        root.follow = sv.content-y <= root.end + 4px;
+    }
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? T.text : T.line;
+    border-radius: 3px;
+    background: T.panel;
+    fs := FocusScope {
+        accessible-role: list;
+        accessible-label: "Conversa";
+        key-pressed(e) => {
+            if (e.text == Key.UpArrow) { root.scroll(T.f(24)); return accept; }
+            if (e.text == Key.DownArrow) { root.scroll(-T.f(24)); return accept; }
+            if (e.text == Key.PageUp) { root.scroll(sv.visible-height * 0.8); return accept; }
+            if (e.text == Key.PageDown) { root.scroll(-sv.visible-height * 0.8); return accept; }
+            if (e.text == Key.End) { root.scroll(-sv.content-height); return accept; }
+            reject
+        }
+    }
+    sv := ScrollView {
+        x: 2px; y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        scrolled => { root.follow = self.content-y <= root.end + 4px; }
+        VerticalLayout {
+            width: sv.visible-width;
+            padding: T.f(6);
+            padding-right: T.f(14);
+            spacing: T.f(3);
+            alignment: start;
+            if App.log.length == 0: Txt { text: "As falas do rádio e do interfone aparecem aqui."; color: T.dim; }
+            for l in App.log: HorizontalLayout {
+                spacing: T.f(8);
+                Txt { text: l.time; color: T.dim; width: T.f(46); font-size: T.f(12); vertical-alignment: top; }
+                Txt {
+                    text: l.who;
+                    width: T.f(130);
+                    font-size: T.f(12);
+                    font-weight: 700;
+                    overflow: elide;
+                    vertical-alignment: top;
+                    color: l.kind == 0 ? T.cyan : l.kind == 1 ? T.paper : l.kind == 2 ? #6CC48F : l.kind == 3 ? #C3A5DE : T.dim;
+                }
+                Txt { text: l.text; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: top; color: l.kind == 4 ? T.dim : T.text; }
+            }
+        }
+    }
+    if !root.follow: Btn {
+        x: parent.width - self.width - T.f(18);
+        y: parent.height - self.height - T.f(6);
+        text: "Ir para o fim ↓";
+        clicked => { sv.content-y = root.end; root.follow = true; }
+    }
+}
+
+component Speak inherits HorizontalLayout {
+    in property <bool> small;
+    spacing: T.f(6);
+    Ptt { text: root.small ? "RÁDIO" : "Segure: RÁDIO"; key: Cfg.ptt-radio; accent: T.cyan; down => { App.ptt-down(true); } up => { App.ptt-up(); } }
+    Ptt { text: root.small ? "COPILOTO" : "Segure: INTERFONE"; key: Cfg.ptt-intercom; accent: #C3A5DE; down => { App.ptt-down(false); } up => { App.ptt-up(); } }
+}
+
+component Bottom inherits VerticalLayout {
+    padding: T.f(8);
+    padding-top: T.f(4);
+    spacing: T.f(6);
+    HorizontalLayout {
+        height: T.f(76);
+        spacing: T.f(6);
+        if App.cues.length == 0: Txt { text: "O que dizer em cada momento aparece aqui."; color: T.dim; horizontal-stretch: 1; }
+        for c in App.cues: CueCard {
+            d: c;
+            horizontal-stretch: c.primary ? 2 : 1;
+            preferred-width: 1px;
+            min-width: 0px;
+            clicked => { App.send(true, c.say); }
+        }
+        Btn { text: "Pedir para repetir"; clicked => { App.repeat(); } }
+    }
+    HorizontalLayout {
+        spacing: T.f(16);
+        Heading { text: "CONVERSA"; horizontal-stretch: 1; }
+        Txt { text: App.voice; color: T.dim; font-size: T.f(12); overflow: elide; }
+        Txt { text: App.ai; color: T.dim; font-size: T.f(12); overflow: elide; }
+    }
+    LogView { vertical-stretch: 1; min-height: 0px; }
+    HorizontalLayout {
+        spacing: T.f(6);
+        Speak { }
+        say := Field {
+            hint: "Ou escreva aqui e aperte Enter";
+            horizontal-stretch: 1;
+            accepted => { if (self.text != "") { App.send(true, self.text); self.text = ""; } }
+        }
+        Btn { text: "Enviar no rádio"; clicked => { say.accepted(); } }
+        Btn { text: "Ao copiloto"; clicked => { if (say.text != "") { App.send(false, say.text); say.text = ""; } } }
+    }
+}
+
+component StartCard inherits Rectangle {
+    in property <string> title;
+    in property <string> help;
+    in property <bool> main;
+    callback clicked;
+    horizontal-stretch: 1;
+    preferred-width: 1px;
+    min-width: 0px;
+    VerticalLayout {
+        spacing: T.f(8);
+        Btn { text: root.title; height: T.f(56); size: T.f(17); bold: true; fill: root.main ? T.amber : T.line; ink: root.main ? T.ink : T.text; clicked => { root.clicked(); } }
+        Txt { text: root.help; color: T.dim; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: top; vertical-stretch: 1; }
+    }
+}
+
+component StartPage inherits Rectangle {
+    VerticalLayout {
+        padding: T.f(40);
+        spacing: T.f(26);
+        alignment: center;
+        VerticalLayout {
+            spacing: T.f(6);
+            Txt { text: "Fale com os controladores do seu voo"; font-size: T.f(26); font-weight: 700; horizontal-alignment: center; }
+            Txt { text: "Do portão ao portão: você pede, o controlador responde e a ficha mostra o que foi autorizado."; color: T.dim; horizontal-alignment: center; wrap: word-wrap; }
+        }
+        HorizontalLayout {
+            spacing: T.f(18);
+            StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
+            StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
+            StartCard { title: "Configurar voz"; help: "Escolha a tecla de falar, o microfone e o volume."; clicked => { App.page = 1; } }
+        }
+        Rectangle {
+            border-width: 1px;
+            border-color: T.line;
+            border-radius: 3px;
+            HorizontalLayout {
+                padding: T.f(12);
+                spacing: T.f(10);
+                VerticalLayout { alignment: center; Mark { kind: 4; ink: T.amber; } }
+                Txt { text: "Somente para simulação. No MSFS, desligue o controlador do próprio jogo e o copiloto que fala por você: eles podem mudar os rádios sozinhos."; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
+component Compact inherits Rectangle {
+    background: T.bg;
+    VerticalLayout {
+        Rectangle {
+            background: App.stopped ? T.red : T.panel;
+            HorizontalLayout {
+                padding: T.f(4); padding-left: T.f(8);
+                spacing: T.f(8);
+                Txt {
+                    text: App.stopped ? "PARADO" : App.conn != 2 ? App.conn-text : App.active-name != "" ? App.active-name : "Nenhum controlador";
+                    font-weight: 700; overflow: elide; horizontal-stretch: 1;
+                    color: App.stopped ? white : T.text;
+                }
+                Btn { text: "Ampliar"; clicked => { App.toggle-compact(); } }
+                StopBtn { }
+            }
+        }
+        VerticalLayout {
+            vertical-stretch: 1;
+            padding: T.f(8); padding-top: T.f(3); padding-bottom: T.f(4);
+            spacing: T.f(2);
+            HorizontalLayout {
+                spacing: T.f(5);
+                for r in App.radios: HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: T.f(4);
+                    Num { text: r.transmits ? "●" + r.index : " " + r.index; color: r.transmits ? T.cyan : T.dim; font-size: T.f(12); }
+                    Num { text: r.active; font-size: T.f(19); color: r.status == 0 ? T.text : T.amber; }
+                    Num { text: r.standby; color: T.dim; font-size: T.f(13); }
+                }
+            }
+            HorizontalLayout {
+                spacing: T.f(6);
+                Txt {
+                    text: App.pending-item != "" ? "○ Falta repetir: " + App.pending-item : App.phase;
+                    color: App.pending-item != "" ? T.paper : T.dim;
+                    font-size: T.f(12); overflow: elide; horizontal-stretch: 1;
+                }
+            }
+            Txt {
+                text: App.log.length > 0 ? App.log[App.log.length - 1].who + ": " + App.log[App.log.length - 1].text : "";
+                font-size: T.f(12); overflow: elide; vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: T.f(6);
+                Speak { small: true; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    if App.demo: Txt { text: "DEMONSTRAÇÃO"; color: T.amber; font-size: T.f(10); font-weight: 700; horizontal-alignment: right; }
+                    if App.alerts.length > 0: HorizontalLayout {
+                        spacing: T.f(4);
+                        Mark { kind: 4; ink: T.amber; }
+                        Txt { text: App.alerts[0]; color: T.amber; font-size: T.f(11); overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "ATC AI para MSFS 2020";
+    background: T.bg;
+    default-font-family: "Segoe UI";
+    preferred-width: 1180px;
+    preferred-height: 740px;
+    min-width: 420px;
+    min-height: 150px;
+    always-on-top: Cfg.always-on-top || Cfg.compact;
+    // Below 900x600 the full layout does not fit.
+    property <bool> small: Cfg.compact || self.width < 900px || self.height < 600px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    if root.small: Compact { width: 100%; height: 100%; }
+    if !root.small: VerticalLayout {
+        width: 100%; height: 100%;
+        TopBar { }
+        if App.demo: DemoBar { }
+        for a in App.alerts: AlertBar { text: a; }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            if App.page == 1: SettingsPage { width: 100%; height: 100%; }
+            if App.page == 2: AboutPage { width: 100%; height: 100%; }
+            if App.page == 0 && App.conn == 0: StartPage { width: 100%; height: 100%; }
+            if App.page == 0 && App.conn != 0: VerticalLayout {
+                width: 100%; height: 100%;
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    Strips { width: T.f(300); }
+                    Centre { horizontal-stretch: 1; min-width: 0px; }
+                    Radio { width: T.f(280); }
+                }
+                Bottom { height: max(T.f(236), min(T.f(330), root.height * 0.37)); }
+            }
+        }
+    }
+}
