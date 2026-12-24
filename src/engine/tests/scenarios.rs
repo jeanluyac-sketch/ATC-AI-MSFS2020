@@ -873,3 +873,31 @@ fn squawks_are_repeatable_and_never_reserved() {
         assert!((1..7).contains(&digits[0]) && c % 100 != 0, "{c}");
     }
 }
+
+#[test]
+fn without_a_centre_the_route_is_silent_and_approach_takes_over() {
+    let mut b = Bench::new(0);
+    let all = [
+        synthetic::alpha(),
+        synthetic::bravo(),
+        synthetic::center_station_airport(),
+    ];
+    for mut raw in all {
+        raw.freqs.retain(|f| !f.name.contains("Center"));
+        let airport = Airport::build(&raw, b.airports.convention());
+        let pos = b.world().ac.pos;
+        b.airports.insert(airport, pos);
+    }
+    let outs = b.run_until(2500.0, |b| b.phase() == Phase::Enroute);
+    let warned = alerts(&outs)
+        .iter()
+        .filter(|a| matches!(a, Alert::NoService(Role::Center)))
+        .count();
+    let later = b.run(60.0);
+    let more = alerts(&later).contains(&&Alert::NoService(Role::Center));
+    assert_eq!(warned + usize::from(more), 1, "{}", b.text());
+    assert!(b.engine.view().active.is_none());
+    b.run_until(3500.0, |b| b.engine.view().ended);
+    let at = b.airports.containing(b.world().ac.pos).unwrap();
+    assert_eq!(at.icao, "ZZBB", "{}", b.text());
+}
