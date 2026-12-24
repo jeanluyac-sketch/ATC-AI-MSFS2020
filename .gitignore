@@ -89,3 +89,8 @@ models/
 # Qualquer arquivo colocado aqui deve ser fictício ou ter licença que permita publicação.
 !tests/fixtures/
 !tests/fixtures/**
+
+# --- Rust ---
+target/
+# "secrets.*" acima é para credenciais; o módulo de código com esse nome é versionado.
+!src/**/secrets.rs
