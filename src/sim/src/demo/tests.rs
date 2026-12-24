@@ -67,8 +67,7 @@ impl Flight {
             SimEvent::Traffic(t) => self.traffic = t,
             SimEvent::Airport(raw) => {
                 let parked = self.ac.pos;
-                self.airports
-                    .insert(Airport::build(&raw, Some(parked)), parked);
+                self.airports.insert(Airport::build(&raw, None), parked);
             }
             _ => {}
         }
@@ -595,4 +594,70 @@ fn senseless_orders_are_ignored() {
     f.sim.inject(Fault::Teleport(nan, 0.0));
     f.run(1.0);
     assert_eq!((f.ac.pos, f.ac.engines_running), (start, Some(false)));
+}
+
+#[test]
+fn lands_on_every_runway_of_the_origin_and_vacates() {
+    for runway in ["09", "27", "04", "22"] {
+        let mut f = Flight::new(1);
+        let a = f.airport("ZZAA").pos;
+        f.jumped = true;
+        f.sim.inject(Fault::Teleport(offset(a, 60.0, 15.0), 3300.0));
+        f.run(1.0);
+        f.sim.obey(approach("ZZAA", runway));
+        f.sim.obey(Order::Land);
+        f.monitor.clear_runway(runway);
+        f.until("touchdown", 1500.0, |f| f.ac.on_ground);
+        let zz = f.airport("ZZAA");
+        let on = zz.on_runway(zz.frame.to_local(f.ac.pos), 0.0);
+        assert!(on.unwrap().is(runway));
+        f.until("runway vacated", 120.0, |f| {
+            f.ac.gs_kt == 0.0 && f.saw(&|e| matches!(e, TaxiEvent::RunwayExited { .. }))
+        });
+        let zz = f.airport("ZZAA");
+        let p = zz.frame.to_local(f.ac.pos);
+        assert!(zz.on_runway(p, 5.0).is_none(), "{runway}: {p:?}");
+        assert!(!f.saw(&|e| matches!(e, TaxiEvent::Incursion { .. })));
+    }
+}
+
+#[test]
+fn taxi_stops_before_a_runway_and_crosses_it_when_told() {
+    let mut f = Flight::new(1);
+    let a = f.airport("ZZAA");
+    let stand = a.stands.iter().find(|s| s.name == "5").unwrap().pos;
+    let route = a
+        .plan_taxi(&TaxiRequest {
+            from: TaxiOrigin::Position(stand),
+            to: TaxiTarget::Runway("09".into()),
+            allow_crossings: vec!["04/22".into()],
+            weight_lb: None,
+        })
+        .unwrap();
+    assert_eq!(route.crossings.len(), 1);
+    let hold = route.crossings[0].hold.as_ref().unwrap().pos;
+    let cut = route.points.iter().position(|p| *p == hold).unwrap();
+    let points = to_latlon(a, &route.points);
+    let start = points[0];
+    f.jumped = true;
+    f.sim.inject(Fault::Teleport(start, 0.0));
+    f.run(1.0);
+    f.events.clear();
+    f.monitor.activate(route);
+
+    f.sim.obey(Order::Taxi(points[..=cut].to_vec()));
+    f.until("crossing hold", 300.0, |f| {
+        f.saw(&|e| matches!(e, TaxiEvent::HoldShortReached { runway } if runway == "04/22"))
+    });
+    f.run(30.0);
+    assert!(!f.saw(&|e| matches!(e, TaxiEvent::HoldShortCrossed { .. })));
+
+    f.monitor.clear_runway("04/22");
+    f.sim.obey(Order::Taxi(points));
+    f.until("runway 09", 900.0, |f| {
+        f.saw(&|e| matches!(e, TaxiEvent::HoldShortReached { runway } if runway == "09/27"))
+    });
+    assert!(f.saw(&|e| matches!(e, TaxiEvent::HoldShortCrossed { cleared: true, .. })));
+    assert!(f.saw(&|e| matches!(e, TaxiEvent::RunwayExited { runway } if runway == "04/22")));
+    assert!(!f.saw(&|e| matches!(e, TaxiEvent::Incursion { .. } | TaxiEvent::OffRoute)));
 }
