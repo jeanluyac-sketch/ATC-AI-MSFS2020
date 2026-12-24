@@ -127,6 +127,18 @@ fn request_has_the_agreed_shape() {
 }
 
 #[test]
+fn other_models_are_left_to_think() {
+    let (mut ai, sent) = ai(vec![picked(0, "Demo one")]);
+    ai.model = "claude-opus-5-6".into();
+    ai.choose(&turn(&accept)).unwrap();
+    let body = &sent.requests.lock().unwrap()[0];
+    assert_eq!(body["model"], "claude-opus-5-6");
+    assert_eq!(body["max_tokens"], 1500);
+    assert!(body.get("thinking").is_none());
+    assert_eq!(body["output_config"]["effort"], "low");
+}
+
+#[test]
 fn rejection_gets_one_more_attempt() {
     let check = |c: &Choice| {
         if c.text.contains("cleared") {

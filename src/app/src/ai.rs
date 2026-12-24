@@ -19,6 +19,8 @@ use crate::secrets::Secret;
 
 const URL: &str = "https://api.anthropic.com/v1/messages";
 const MAX_TOKENS: u32 = 400;
+/// Models that always think spend part of the limit on it.
+const MAX_TOKENS_THINKING: u32 = 1500;
 const MAX_RESPONSE: u64 = 256 * 1024;
 /// For the whole answer, second attempt included.
 const DEADLINE: Duration = Duration::from_secs(4);
@@ -383,18 +385,22 @@ impl Ai {
         epoch: u64,
         deadline: Instant,
     ) -> Result<String, AiError> {
-        let body = json!({
+        let mut body = json!({
             "model": self.model,
-            "max_tokens": MAX_TOKENS,
-            "thinking": { "type": "disabled" },
+            "max_tokens": MAX_TOKENS_THINKING,
             "output_config": {
                 "effort": "low",
                 "format": { "type": "json_schema", "schema": schema }
             },
             "system": system,
             "messages": [{ "role": "user", "content": user }]
-        })
-        .to_string();
+        });
+        // Other models may refuse the request when asked not to think.
+        if self.model.starts_with("claude-haiku") {
+            body["max_tokens"] = MAX_TOKENS.into();
+            body["thinking"] = json!({ "type": "disabled" });
+        }
+        let body = body.to_string();
         let left = || deadline.saturating_duration_since(Instant::now());
         let (timeout, key, transport) = (left(), self.key.clone(), self.transport.clone());
         if timeout.is_zero() {
