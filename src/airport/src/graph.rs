@@ -11,7 +11,7 @@ use crate::model::{Runway, Stand, stand_name};
 
 /// Longest believable path between a stand and its taxi point.
 const MAX_PARKING_PATH_M: f64 = 150.0;
-const DEFAULT_CORRIDOR_M: f64 = 15.0;
+pub(crate) const DEFAULT_CORRIDOR_M: f64 = 15.0;
 
 /// `TAXI_PATH.TYPE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
