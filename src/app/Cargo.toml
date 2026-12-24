@@ -8,6 +8,11 @@ publish.workspace = true
 name = "atc-ai"
 path = "src/main.rs"
 
+# Also plays the voice process: it runs its own main instead of the test harness.
+[[test]]
+name = "voice_client"
+harness = false
+
 [lints]
 workspace = true
 
@@ -23,7 +28,9 @@ cpal.workspace = true
 ureq.workspace = true
 windows = { workspace = true, features = [
     "Win32_Media_Multimedia",
+    "Win32_Security",
     "Win32_Security_Credentials",
+    "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
