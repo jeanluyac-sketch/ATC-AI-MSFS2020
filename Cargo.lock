@@ -264,6 +264,11 @@ dependencies = [
 [[package]]
 name = "fake-simconnect"
 version = "0.1.0"
+dependencies = [
+ "atc-contracts",
+ "atc-sim",
+ "libloading",
+]
 
 [[package]]
 name = "fastrand"
