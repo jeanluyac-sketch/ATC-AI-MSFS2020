@@ -22,6 +22,7 @@ atc-phrase.workspace = true
 atc-airport.workspace = true
 atc-engine.workspace = true
 atc-sim.workspace = true
+atc-ui = { path = "../ui" }
 serde.workspace = true
 serde_json.workspace = true
 cpal.workspace = true
@@ -30,6 +31,7 @@ windows = { workspace = true, features = [
     "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Security_Credentials",
+    "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

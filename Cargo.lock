@@ -311,6 +311,7 @@ dependencies = [
  "atc-engine",
  "atc-phrase",
  "atc-sim",
+ "atc-ui",
  "cpal",
  "serde",
  "serde_json",
