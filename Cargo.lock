@@ -333,6 +333,7 @@ dependencies = [
  "atc-airport",
  "atc-contracts",
  "atc-phrase",
+ "atc-sim",
 ]
 
 [[package]]
