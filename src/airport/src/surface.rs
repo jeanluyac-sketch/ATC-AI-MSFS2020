@@ -103,7 +103,7 @@ impl Airport {
                 distance_m: dist(p, self.graph.nodes[h.node].pos),
             })
             .min_by(|a, b| a.distance_m.total_cmp(&b.distance_m));
-        let aligned = |heading: f64| diff180(heading, ac.hdg_true).abs() <= ALIGNED_DEG;
+        let aligned = |heading_true: f64| diff180(heading_true, ac.hdg_true).abs() <= ALIGNED_DEG;
         if let Some(r) = self.on_runway(p, 0.0) {
             at.element = Element::Runway;
             at.runway = Some(r.id.clone());

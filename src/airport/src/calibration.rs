@@ -33,12 +33,22 @@ pub enum CalibrationStatus {
     NotRun,
 }
 
+/// How the simulator's `RUNWAY.HEADING` reads at this airport; the model always holds true headings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadingRef {
+    True,
+    Magnetic,
+    /// No approved calibration to tell; taken as true.
+    Unverified,
+}
+
 /// `hypothesis` is 1 to 8 and only present when approved.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Calibration {
     pub status: CalibrationStatus,
     pub hypothesis: Option<u8>,
     pub residual_m: Option<f64>,
+    pub heading_ref: HeadingRef,
 }
 
 pub(crate) fn apply(hypothesis: u8, bias_x: f64, bias_z: f64) -> Xy {
@@ -63,6 +73,11 @@ pub(crate) fn calibrate(raw: &RawAirport, runways: &[Runway], parked: Option<Xy>
         status,
         hypothesis,
         residual_m,
+        heading_ref: if status == CalibrationStatus::Approved {
+            HeadingRef::True
+        } else {
+            HeadingRef::Unverified
+        },
     };
     if raw.points.is_empty() || raw.paths.is_empty() {
         return outcome(CalibrationStatus::NotRun, None, None);

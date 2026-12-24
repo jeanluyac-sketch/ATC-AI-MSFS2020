@@ -1,6 +1,6 @@
 //! Airport model, calibration and graph over the fictitious airports.
 
-use atc_airport::{Airport, CalibrationStatus, GraphLevel, synthetic};
+use atc_airport::{Airport, CalibrationStatus, GraphLevel, HeadingRef, synthetic};
 
 #[test]
 fn calibration_finds_each_convention() {
@@ -83,4 +83,35 @@ fn no_taxi_data_is_no_graph() {
     assert!(a.contains(a.pos));
     let c = Airport::build(&synthetic::center_station_airport(), None);
     assert_eq!(c.stations.len(), 1);
+}
+
+#[test]
+fn magnetic_runway_heading_is_recognised_and_corrected() {
+    let heading = |raw: &atc_contracts::raw::RawAirport| {
+        let a = Airport::build(raw, None);
+        let end = a.end("15").unwrap().end.heading_true;
+        (a.calibration.status, a.calibration.heading_ref, end.round())
+    };
+    let mut raw = synthetic::bravo();
+    let approved = CalibrationStatus::Approved;
+    assert_eq!(heading(&raw), (approved, HeadingRef::True, 158.0));
+    raw.runways[0].heading = 150.0;
+    assert_eq!(heading(&raw), (approved, HeadingRef::Magnetic, 158.0));
+    let a = Airport::build(&raw, None);
+    assert_eq!(a.calibration.hypothesis, Some(6));
+    assert!(a.on_runway(a.graph.nodes[1].pos, 0.0).is_some());
+    // The correction only goes one way.
+    raw.runways[0].heading = 166.0;
+    let failed = CalibrationStatus::Failed;
+    assert_eq!(heading(&raw), (failed, HeadingRef::Unverified, 166.0));
+}
+
+#[test]
+fn true_wins_when_both_readings_fit() {
+    let mut raw = synthetic::bravo();
+    raw.magvar = 0.1;
+    raw.runways[0].heading = 157.9;
+    let a = Airport::build(&raw, None);
+    assert_eq!(a.calibration.heading_ref, HeadingRef::True);
+    assert_eq!(a.runways[0].heading_true, 157.9);
 }

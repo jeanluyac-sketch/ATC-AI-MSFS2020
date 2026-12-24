@@ -556,3 +556,48 @@ fn waiting_for_the_crossing_is_not_a_stop() {
     d.stop(&mut m, &a, hold.pos, 310.0, 15.0);
     assert_eq!(d.events.last(), Some(&TaxiEvent::Stopped));
 }
+
+/// ZZBB has 8 degrees of variation: 15 is 150 magnetic and 158 true.
+#[test]
+fn headings_and_wind_are_true() {
+    let b = Airport::build(&synthetic::bravo(), None);
+    let close = |x: f64, y: f64| assert!(diff180(x, y).abs() < 0.01, "{x} != {y}");
+    close(b.end("15").unwrap().end.heading_true, 158.0);
+    close(b.end("33").unwrap().end.heading_true, 338.0);
+    close(b.to_mag(158.0), 150.0);
+    close(b.to_true(355.0), 3.0);
+    close(b.pushback("1").unwrap().facing_true, 158.0);
+
+    // 244 true is 86 degrees off 15; read against the magnetic 150 it would favour 33.
+    let decide = |dir| {
+        let env = Environment {
+            wind_kt: Some(20.0),
+            wind_dir_true: Some(dir),
+            ..Environment::default()
+        };
+        b.runway_in_use(Some(&env), &mut RunwayMemory::default(), 0.0)
+            .unwrap()
+    };
+    assert_eq!(decide(244.0).end, "15");
+    let straight = decide(158.0);
+    assert!((straight.headwind_kt.unwrap() - 20.0).abs() < 0.01);
+    assert!(straight.crosswind_kt.unwrap().abs() < 0.01);
+
+    let threshold = b.end("15").unwrap().end.threshold;
+    let lined = |hdg_true: f64| {
+        let ac = AircraftState {
+            hdg_mag: b.to_mag(hdg_true),
+            ..state(&b, 0.0, threshold, 0.0, hdg_true)
+        };
+        // Just inside the threshold, whatever the rounding.
+        let u = b.end("15").unwrap().end.heading_true.to_radians();
+        let p = Xy {
+            x: threshold.x + 10.0 * u.sin(),
+            y: threshold.y + 10.0 * u.cos(),
+        };
+        let pos = b.frame.to_latlon(p);
+        b.locate(&AircraftState { pos, ..ac }).at_threshold
+    };
+    assert_eq!(lined(176.0).as_deref(), Some("15"));
+    assert_eq!(lined(134.0), None);
+}

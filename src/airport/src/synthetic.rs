@@ -149,7 +149,8 @@ impl Builder {
         ils: bool,
         stations: &[f64],
     ) -> Vec<u32> {
-        let hdg = f64::from(number) * 10.0;
+        // Numbers are magnetic, geometry is true.
+        let hdg = f64::from(number) * 10.0 + self.raw.magvar;
         let u = unit(hdg);
         self.raw.runways.push(RawRunway {
             pos: self.frame.to_latlon(center),
@@ -338,10 +339,11 @@ fn bravo_pos() -> LatLon {
     offset(ALPHA_POS, TRACK, LEG_NM)
 }
 
-/// ZZBB: runway 15/33, taxiways A to D, six stands, no Clearance nor Departure. BIAS under H6.
+/// ZZBB: runway 15/33 (true 158/338, variation 8 east), taxiways A to D, six stands, no Clearance nor Departure. BIAS under H6.
 pub fn bravo() -> RawAirport {
     let mut b = Builder::new("ZZBB", "Boreal Ficticio", bravo_pos(), 1200.0, 6);
-    let (center, u) = (xy(120.0, 80.0), unit(150.0));
+    b.raw.magvar = 8.0;
+    let (center, u) = (xy(120.0, 80.0), unit(158.0));
     let at = |s: f64, off: f64| along(along(center, u, s), right(u), off);
     let stations = [-1140.0, -400.0, 400.0, 1140.0];
     let runway = b.runway(center, 15, 2400.0, true, &stations);

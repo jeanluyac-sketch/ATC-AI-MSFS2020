@@ -5,7 +5,7 @@ use atc_contracts::geo::{LatLon, LocalFrame, Xy, diff180, norm360};
 use atc_contracts::raw::{RawAirport, RawProcedure, RawRunway};
 use atc_contracts::ui::{MapEdge, MapModel, MapRunway, MapStand};
 
-use crate::calibration::{Calibration, calibrate};
+use crate::calibration::{Calibration, CalibrationStatus, HeadingRef, calibrate};
 use crate::directory::stations;
 use crate::geom::{along, dist, dist_to_segment, dot, right, sub, unit};
 use crate::graph::{Graph, GraphLevel, PathKind, QualityReport};
@@ -18,7 +18,7 @@ pub struct Airport {
     pub name: String,
     pub pos: LatLon,
     pub elev_ft: f64,
-    /// As the simulator gives it; the sign convention is not documented.
+    /// Degrees, east positive; see `to_true`.
     pub magvar: f64,
     pub frame: LocalFrame,
     pub calibration: Calibration,
@@ -79,16 +79,22 @@ pub struct Stand {
 }
 
 impl Runway {
-    fn new(index: usize, raw: &RawRunway, frame: &LocalFrame, airport: &RawAirport) -> Self {
-        let mut heading = norm360(raw.heading);
+    fn new(
+        index: usize,
+        raw: &RawRunway,
+        correction_deg: f64,
+        frame: &LocalFrame,
+        airport: &RawAirport,
+    ) -> Self {
+        let mut heading_true = norm360(raw.heading + correction_deg);
         // HEADING is assumed to belong to the primary end; a START row of the same end settles it.
         let reversed = airport.starts.iter().any(|s| {
             s.kind == START_RUNWAY
                 && (s.number, s.designator) == (raw.primary_number, raw.primary_designator)
-                && diff180(heading, s.heading).abs() > 90.0
+                && diff180(heading_true, s.heading).abs() > 90.0
         });
         if reversed {
-            heading = norm360(heading + 180.0);
+            heading_true = norm360(heading_true + 180.0);
         }
         let center = frame.to_local(raw.pos);
         let end = |number, designator, heading_true, ils| End {
@@ -103,13 +109,13 @@ impl Runway {
             end(
                 raw.primary_number,
                 raw.primary_designator,
-                heading,
+                heading_true,
                 raw.primary_ils,
             ),
             end(
                 raw.secondary_number,
                 raw.secondary_designator,
-                norm360(heading + 180.0),
+                norm360(heading_true + 180.0),
                 raw.secondary_ils,
             ),
         ];
@@ -120,7 +126,7 @@ impl Runway {
         Self {
             id,
             center,
-            heading_true: heading,
+            heading_true,
             length_m: raw.length_m,
             width_m: raw.width_m,
             surface: raw.surface,
@@ -196,17 +202,39 @@ pub(crate) fn stand_name(name: i32, suffix: i32, number: u32) -> String {
     format!("{prefix}{number}{suffix}")
 }
 
+/// The only place that knows the sign: true = magnetic + variation, east positive.
+/// Not verified: the simulator documentation read so far does not state the sign of `MAGVAR`.
+fn mag_to_true(mag: f64, magvar: f64) -> f64 {
+    norm360(mag + magvar)
+}
+
 impl Airport {
     /// `parked_at` is where the user aircraft stands still; it only breaks a calibration tie.
     pub fn build(raw: &RawAirport, parked_at: Option<LatLon>) -> Airport {
         let frame = LocalFrame::new(raw.pos);
-        let runways: Vec<Runway> = raw
-            .runways
-            .iter()
-            .enumerate()
-            .map(|(i, r)| Runway::new(i, r, &frame, raw))
-            .collect();
-        let calibration = calibrate(raw, &runways, parked_at.map(|p| frame.to_local(p)));
+        let parked = parked_at.map(|p| frame.to_local(p));
+        let read = |correction_deg: f64| {
+            let runways: Vec<Runway> = raw
+                .runways
+                .iter()
+                .enumerate()
+                .map(|(i, r)| Runway::new(i, r, correction_deg, &frame, raw))
+                .collect();
+            let calibration = calibrate(raw, &runways, parked);
+            (runways, calibration)
+        };
+        let (mut runways, mut calibration) = read(0.0);
+        // RUNWAY.HEADING is not documented as true or magnetic: true wins whenever it fits.
+        if calibration.status == CalibrationStatus::Failed && raw.magvar != 0.0 {
+            let (corrected, second) = read(mag_to_true(0.0, raw.magvar));
+            if second.status == CalibrationStatus::Approved {
+                runways = corrected;
+                calibration = Calibration {
+                    heading_ref: HeadingRef::Magnetic,
+                    ..second
+                };
+            }
+        }
         let (graph, stands, report) = Graph::build(raw, &runways, &calibration);
         Airport {
             icao: raw.icao.clone(),
@@ -223,6 +251,14 @@ impl Airport {
             procedures: raw.procedures.clone(),
             report,
         }
+    }
+
+    pub fn to_true(&self, heading_mag: f64) -> f64 {
+        mag_to_true(heading_mag, self.magvar)
+    }
+
+    pub fn to_mag(&self, heading_true: f64) -> f64 {
+        mag_to_true(heading_true, -self.magvar)
     }
 
     /// By end name ("27").
