@@ -1,10 +1,11 @@
-//! Microphone and loudspeaker. The microphone is open only while the pilot talks.
+//! Microphone and loudspeaker. It is recorded only while the pilot talks.
 
 mod dsp;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -17,6 +18,8 @@ pub use dsp::Radio;
 const VOICE_RATE: u32 = 16_000;
 /// Longest transmission kept.
 const MAX_CAPTURE_S: usize = 30;
+/// How long the microphone stays open, with its samples dropped, waiting for the next use.
+const KEEP_OPEN: Duration = Duration::from_secs(20);
 
 /// Speech to play. `effect` is `None` on the intercom.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,13 +60,21 @@ fn name(device: &Device) -> Option<String> {
 /// Shared with the sound callbacks.
 #[derive(Default)]
 struct Shared {
-    captured: Mutex<Vec<f32>>,
+    captured: Mutex<Captured>,
     queue: Mutex<Queue>,
     /// `f32` bits: loudest sample of the last block, in or out.
     level: AtomicU32,
     /// Frames played since the queue ran dry.
     dry_frames: AtomicU32,
+    input_lost: AtomicBool,
     output_lost: AtomicBool,
+}
+
+#[derive(Default)]
+struct Captured {
+    /// The button is down; otherwise the samples are dropped as they arrive.
+    on: bool,
+    samples: Vec<f32>,
 }
 
 #[derive(Default)]
@@ -105,8 +116,9 @@ pub struct Audio {
     input: Option<String>,
     output: Option<String>,
     shared: Arc<Shared>,
-    /// Open only between `begin_capture` and `end_capture`; with its sample rate.
+    /// With its sample rate. Stays open for `KEEP_OPEN` after a use: opening cuts the first word.
     capture: Option<(Stream, u32)>,
+    capture_ended: Option<Instant>,
     /// Open from the first clip until about a second of silence; with its sample rate.
     playback: Option<(Stream, u32)>,
 }
@@ -120,6 +132,7 @@ impl Audio {
             output: output.map(Into::into),
             shared: Arc::default(),
             capture: None,
+            capture_ended: None,
             playback: None,
         };
         let problems = audio.problems();
@@ -140,14 +153,43 @@ impl Audio {
         .collect()
     }
 
-    /// Opens the microphone.
+    /// Starts recording. Tell the pilot to talk only when `capturing` turns true.
     pub fn begin_capture(&mut self) -> Result<(), String> {
-        self.capture = None;
-        lock(&self.shared.captured).clear();
+        if self.capture.is_none() || self.shared.input_lost.load(Relaxed) {
+            self.capture = None;
+            self.capture = Some(self.open_input()?);
+        }
+        self.capture_ended = None;
+        *lock(&self.shared.captured) = Captured {
+            on: true,
+            samples: Vec::new(),
+        };
+        Ok(())
+    }
+
+    /// The first sample since `begin_capture` has arrived: nothing said from now on is lost.
+    pub fn capturing(&self) -> bool {
+        let captured = lock(&self.shared.captured);
+        captured.on && !captured.samples.is_empty()
+    }
+
+    /// Stops recording and returns what was said, 16 kHz mono.
+    pub fn end_capture(&mut self) -> Vec<i16> {
+        let captured = std::mem::take(&mut *lock(&self.shared.captured));
+        let Some((_, rate)) = self.capture.as_ref().filter(|_| captured.on) else {
+            return Vec::new();
+        };
+        self.capture_ended = Some(Instant::now());
+        self.set_level(0.0);
+        dsp::to_i16(&dsp::resample(&captured.samples, *rate, VOICE_RATE))
+    }
+
+    fn open_input(&self) -> Result<(Stream, u32), String> {
         let device = find_input(self.input.as_deref())?;
         let fail = |e: cpal::Error| format!("Não foi possível abrir o microfone: {e}");
         let config = device.default_input_config().map_err(fail)?;
         let (format, config) = (config.sample_format(), config.config());
+        self.shared.input_lost.store(false, Relaxed);
         let shared = self.shared.clone();
         let stream = match format {
             SampleFormat::F32 => input_stream::<f32>(&device, config, shared),
@@ -157,19 +199,14 @@ impl Audio {
         }
         .map_err(fail)?;
         stream.play().map_err(fail)?;
-        self.capture = Some((stream, config.sample_rate));
-        Ok(())
+        Ok((stream, config.sample_rate))
     }
 
-    /// Closes the microphone and returns what was said, 16 kHz mono.
-    pub fn end_capture(&mut self) -> Vec<i16> {
-        let Some((stream, rate)) = self.capture.take() else {
-            return Vec::new();
-        };
-        drop(stream);
-        self.set_level(0.0);
-        let captured = std::mem::take(&mut *lock(&self.shared.captured));
-        dsp::to_i16(&dsp::resample(&captured, rate, VOICE_RATE))
+    fn close_unused_input(&mut self) {
+        if self.capture_ended.is_some_and(|t| t.elapsed() >= KEEP_OPEN) {
+            self.capture = None;
+            self.capture_ended = None;
+        }
     }
 
     /// Queues a clip after the ones already waiting.
@@ -197,8 +234,9 @@ impl Audio {
         f32::from_bits(self.shared.level.load(Relaxed)).min(1.0)
     }
 
-    /// Something is playing or waiting. Call it regularly: it also closes an output left unused.
+    /// Something is playing or waiting. Call it regularly: it also closes devices left unused.
     pub fn busy(&mut self) -> bool {
+        self.close_unused_input();
         self.close_unused_output();
         !lock(&self.shared.queue).clips.is_empty()
     }
@@ -285,6 +323,11 @@ fn find_output(wanted: Option<&str>) -> Result<Device, String> {
     }
 }
 
+fn harmless(e: &cpal::Error) -> bool {
+    use ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
+    matches!(e.kind(), Xrun | DeviceChanged | RealtimeDenied)
+}
+
 fn input_stream<T>(
     device: &Device,
     config: StreamConfig,
@@ -295,24 +338,32 @@ where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels).max(1);
+    let on_error = shared.clone();
     let limit = config.sample_rate as usize * MAX_CAPTURE_S;
     device.build_input_stream(
         config,
         move |data: &[T], _| {
             let mut captured = lock(&shared.captured);
+            if !captured.on {
+                return;
+            }
             let mut peak = 0.0f32;
             for frame in data.chunks_exact(channels) {
                 let sum: f32 = frame.iter().map(|s| f32::from_sample(*s)).sum();
                 let mono = sum / channels as f32;
                 peak = peak.max(mono.abs());
-                if captured.len() < limit {
-                    captured.push(mono);
+                if captured.samples.len() < limit {
+                    captured.samples.push(mono);
                 }
             }
             shared.level.store(peak.to_bits(), Relaxed);
         },
         // A lost microphone just ends the recording early; the next one opens it again.
-        |_| {},
+        move |e| {
+            if !harmless(&e) {
+                on_error.input_lost.store(true, Relaxed);
+            }
+        },
         None,
     )
 }
@@ -348,12 +399,7 @@ where
             }
         },
         move |e| {
-            let harmless = [
-                ErrorKind::Xrun,
-                ErrorKind::DeviceChanged,
-                ErrorKind::RealtimeDenied,
-            ];
-            if !harmless.contains(&e.kind()) {
+            if !harmless(&e) {
                 on_error.output_lost.store(true, Relaxed);
             }
         },
@@ -419,10 +465,29 @@ mod tests {
         let Ok(mut audio) = Audio::start(None, None) else {
             return;
         };
-        if audio.begin_capture().is_ok() {
-            assert!(audio.end_capture().len() < VOICE_RATE as usize);
+        for state in ["closed", "open"] {
+            let start = Instant::now();
+            if audio.begin_capture().is_err() {
+                println!("no microphone");
+                break;
+            }
+            let opened = start.elapsed();
+            while !audio.capturing() && start.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let (first, heard) = (start.elapsed(), audio.capturing());
+            println!("{state}: returned {opened:?}, first sample {first:?}, heard {heard}");
+            audio.end_capture();
+            assert!(!audio.capturing());
+            // Still open, but nothing is kept.
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(lock(&audio.shared.captured).samples.is_empty());
         }
         assert!(audio.end_capture().is_empty());
+        audio.capture_ended = Instant::now().checked_sub(KEEP_OPEN);
+        audio.busy();
+        assert!(audio.capture.is_none());
+
         if audio
             .play(AudioClip {
                 volume: 0.0,
