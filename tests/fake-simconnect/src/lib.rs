@@ -20,8 +20,10 @@ enum Value {
     F32(f32),
     I32(i32),
     Str(&'static str, usize),
+    /// Raw bytes cut or padded to the field size: may be unterminated or not UTF-8.
+    Bytes(Vec<u8>, usize),
 }
-use Value::{F32, F64, I32, Str};
+use Value::{Bytes, F32, F64, I32, Str};
 
 /// Bytes of a packet being written.
 #[derive(Default)]
@@ -55,7 +57,14 @@ impl Packet {
             }
             I32(v) => self.u32(v as u32),
             Str(s, n) => self.str(s, n),
+            Bytes(b, n) => self.bytes(&b, n),
         }
+    }
+    fn bytes(mut self, b: &[u8], n: usize) -> Self {
+        let end = self.0.len() + n;
+        self.0.extend(b.iter().take(n));
+        self.0.resize(end, 0);
+        self
     }
     fn done(mut self) -> Vec<u8> {
         let n = (self.0.len() as u32).to_le_bytes();
@@ -79,6 +88,26 @@ struct Fake {
     vars: BTreeMap<String, f64>,
     plan: String,
     log: Vec<String>,
+    script: Script,
+}
+
+/// Hostile behaviour asked for by the acceptance tests; survives a reconnection.
+#[derive(Default)]
+struct Script {
+    /// Function (or `*`) -> SIMCONNECT_EXCEPTION it answers with instead of data.
+    except: BTreeMap<String, u32>,
+    /// Functions (or `*`) that return E_FAIL.
+    fail: Vec<String>,
+    /// Functions that succeed and answer nothing.
+    mute: Vec<String>,
+    /// Data definition names the simulator does not recognise.
+    reject: Vec<String>,
+    /// Facility node -> rows sent.
+    rows: BTreeMap<String, u32>,
+    /// `AIRPORT.N_*` field -> count announced.
+    announce: BTreeMap<String, i32>,
+    /// Variable, `NODE.FIELD` or `APP` -> raw text.
+    text: BTreeMap<String, Vec<u8>>,
 }
 
 impl Fake {
@@ -97,6 +126,15 @@ impl Fake {
             vars: BTreeMap::new(),
             plan: String::new(),
             log: Vec::new(),
+            script: Script {
+                except: BTreeMap::new(),
+                fail: Vec::new(),
+                mute: Vec::new(),
+                reject: Vec::new(),
+                rows: BTreeMap::new(),
+                announce: BTreeMap::new(),
+                text: BTreeMap::new(),
+            },
         }
     }
 
@@ -159,8 +197,50 @@ impl Fake {
                 tiny[0] = 0;
                 self.queue.push_back(tiny);
             }
+            // Acceptance tests.
+            "raw" => self.queue.push_back(unhex(rest)),
+            "except" => {
+                self.script
+                    .except
+                    .insert(key.to_owned(), value.parse().unwrap_or(1));
+            }
+            "fail" => self.script.fail.push(rest.to_owned()),
+            "mute" => self.script.mute.push(rest.to_owned()),
+            "reject" => self.script.reject.push(rest.to_owned()),
+            "rows" => {
+                self.script
+                    .rows
+                    .insert(key.to_owned(), value.parse().unwrap_or(0));
+            }
+            "announce" => {
+                self.script
+                    .announce
+                    .insert(key.to_owned(), value.parse().unwrap_or(0));
+            }
+            "text" => {
+                self.script.text.insert(key.to_owned(), unhex(value));
+            }
+            "heal" => self.script = Script::default(),
             _ => self.log.push(format!("unknown command: {line}")),
         }
+    }
+
+    fn listed(list: &[String], function: &str) -> bool {
+        list.iter().any(|f| f == function || f == "*")
+    }
+
+    /// The result of a call, and whether it goes on to answer.
+    fn call(&mut self, function: &str) -> (i32, bool) {
+        if Self::listed(&self.script.fail, function) || self.dropped || self.down {
+            return (E_FAIL, false);
+        }
+        let except = &self.script.except;
+        if let Some(&code) = except.get(function).or_else(|| except.get("*")) {
+            let p = Packet::new(1).u32(code).u32(self.sent).u32(1).done();
+            self.queue.push_back(p);
+            return (S_OK, false);
+        }
+        (S_OK, !Self::listed(&self.script.mute, function))
     }
 
     fn open(&mut self) {
@@ -169,13 +249,19 @@ impl Fake {
             std::mem::take(&mut self.plan),
             std::mem::take(&mut self.log),
         );
+        let script = std::mem::take(&mut self.script);
         *self = Fake {
             vars,
             plan,
             log,
+            script,
             ..Fake::new()
         };
-        let mut p = Packet::new(2).str("KittyHawk", 256);
+        if Self::listed(&self.script.mute, "open") {
+            return;
+        }
+        let app = self.script.text.get("APP").map_or(&b"KittyHawk"[..], |v| v);
+        let mut p = Packet::new(2).bytes(app, 256);
         for v in [11, 0, 62651, 3, 11, 0, 62651, 3, 0, 0] {
             p = p.u32(v);
         }
@@ -241,7 +327,10 @@ impl Fake {
                 4 => p.f64(self.var(name)),
                 5..=8 => {
                     let size = [8, 32, 64, 128][*datatype as usize - 5];
-                    p.str(string_var(name), size)
+                    match self.script.text.get(name) {
+                        Some(raw) => p.bytes(raw, size),
+                        None => p.str(string_var(name), size),
+                    }
                 }
                 // Forces a size error in the client.
                 _ => p,
@@ -257,7 +346,8 @@ impl Fake {
 
     fn send_facility(&mut self, define: u32, request: u32, icao: &str) {
         // ZZPP announces one taxi point more than it sends.
-        if !["ZZAA", "ZZPP"].contains(&icao) {
+        // ZZGG is whatever the script says.
+        if !["ZZAA", "ZZPP", "ZZGG"].contains(&icao) {
             let p = Packet::new(1).u32(1).u32(self.sent).u32(4).done();
             return self.queue.push_back(p);
         }
@@ -265,6 +355,29 @@ impl Fake {
         let mut unique = 100;
         self.send_node(&lines, request, (0, 0), &mut unique, icao);
         self.queue.push_back(Packet::new(29).u32(request).done());
+    }
+
+    fn announced(&self, node: &str, field: &str) -> Option<i32> {
+        if node != "AIRPORT" {
+            return None;
+        }
+        if let Some(&n) = self.script.announce.get(field) {
+            return Some(n);
+        }
+        let child = match field {
+            "N_RUNWAYS" => "RUNWAY",
+            "N_STARTS" => "START",
+            "N_FREQUENCIES" => "FREQUENCY",
+            "N_TAXI_POINTS" => "TAXI_POINT",
+            "N_TAXI_PARKINGS" => "TAXI_PARKING",
+            "N_TAXI_PATHS" => "TAXI_PATH",
+            "N_TAXI_NAMES" => "TAXI_NAME",
+            "N_DEPARTURES" => "DEPARTURE",
+            "N_ARRIVALS" => "ARRIVAL",
+            "N_APPROACHES" => "APPROACH",
+            _ => return None,
+        };
+        self.script.rows.get(child).map(|&n| n as i32)
     }
 
     /// `lines` starts at an OPEN; sends its rows and those of its children.
@@ -278,7 +391,10 @@ impl Fake {
         icao: &str,
     ) {
         let node = lines[0].trim_start_matches("OPEN ").to_owned();
-        let count = rows(&node, &parent);
+        let count = match self.script.rows.get(&node) {
+            Some(&n) => n,
+            None => rows(&node, &parent),
+        };
         for row in 0..count {
             *unique += 1;
             let me = *unique;
@@ -299,7 +415,12 @@ impl Fake {
                     children.push(i..i + len);
                     i += len;
                 } else {
-                    p = p.value(field(&node, row, &lines[i], icao));
+                    let value = field(&node, row, &lines[i], icao);
+                    let value = match (self.script.text.get(&format!("{node}.{}", lines[i])), value) {
+                        (Some(raw), Str(_, n) | Bytes(_, n)) => Bytes(raw.clone(), n),
+                        (_, value) => self.announced(&node, &lines[i]).map_or(value, I32),
+                    };
+                    p = p.value(value);
                     i += 1;
                 }
             }
@@ -309,6 +430,12 @@ impl Fake {
             }
         }
     }
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2)
+        .filter_map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok())
+        .collect()
 }
 
 fn system_event(id: u32, event: u32, data: u32) -> Packet {
@@ -423,7 +550,7 @@ fn field(node: &str, row: u32, name: &str, icao: &str) -> Value {
         ("TAXI_PATH", "START") => I32(n),
         ("TAXI_PATH", "END") => I32((n + 1) % 3),
         ("TAXI_PATH", "NAME_INDEX") => I32(1),
-        ("TAXI_NAME", "NAME") => Str(["", "A"][row as usize], 32),
+        ("TAXI_NAME", "NAME") => Str(["", "A"][row as usize % 2], 32),
         ("APPROACH", "TYPE") => I32(4),
         ("APPROACH", "SUFFIX") => I32(i32::from(b'Z')),
         ("APPROACH" | "RUNWAY_TRANSITION", "RUNWAY_NUMBER") => I32(9),
@@ -431,7 +558,7 @@ fn field(node: &str, row: u32, name: &str, icao: &str) -> Value {
         ("APPROACH", "FAF_ALTITUDE") => F32(609.6),
         ("DEPARTURE", "NAME") => Str("TSTE1A", 8),
         ("ARRIVAL", "NAME") => Str("TSTE2B", 8),
-        (_, "FIX_ICAO") => Str(["FIXAA", "FIXBB"][row as usize], 8),
+        (_, "FIX_ICAO") => Str(["FIXAA", "FIXBB"][row as usize % 2], 8),
         _ => panic!("undocumented field {node}.{name}"),
     }
 }
@@ -440,10 +567,6 @@ fn fake() -> MutexGuard<'static, Fake> {
     let mut f = FAKE.lock().unwrap_or_else(PoisonError::into_inner);
     f.sent += 1;
     f
-}
-
-fn answer(f: &Fake) -> i32 {
-    if f.dropped || f.down { E_FAIL } else { S_OK }
 }
 
 /// # Safety
@@ -522,26 +645,40 @@ export! {
     SimConnect_AddToDataDefinition(define: u32, name: *const c_char, unit: *const c_char, datatype: u32, _epsilon: f32, _datum: u32) {
         let mut f = fake();
         assert_eq!(unit.is_null(), datatype >= 5);
-        f.data.entry(define).or_default().push((string(name), datatype));
-        answer(&f)
+        let name = string(name);
+        let (hr, ok) = f.call("add_datum");
+        if f.script.reject.contains(&name) {
+            // NAME_UNRECOGNIZED: the datum does not enter the definition.
+            let p = Packet::new(1).u32(7).u32(f.sent).u32(2).done();
+            f.queue.push_back(p);
+        } else if ok {
+            f.data.entry(define).or_default().push((name, datatype));
+        }
+        hr
     };
     SimConnect_RequestDataOnSimObject(request: u32, define: u32, _object: u32, period: u32, _flags: u32, _origin: u32, interval: u32, _limit: u32) {
         let mut f = fake();
         f.log.push(format!("data {request} period={period} interval={interval}"));
-        if period > 1 {
-            f.periodic.insert(request, define);
+        let (hr, ok) = f.call("request_data");
+        if ok {
+            if period > 1 {
+                f.periodic.insert(request, define);
+            }
+            f.send_data(request, define);
         }
-        f.send_data(request, define);
-        answer(&f)
+        hr
     };
     SimConnect_RequestDataOnSimObjectType(request: u32, define: u32, radius: u32, kind: u32) {
         let mut f = fake();
         f.log.push(format!("around {radius} {kind}"));
-        for (entry, object) in [(1, 1), (2, 77)] {
-            let p = f.data_packet(9, request, object, (entry, 2), define);
-            f.queue.push_back(p);
+        let (hr, ok) = f.call("request_around");
+        if ok {
+            for (entry, object) in [(1, 1), (2, 77)] {
+                let p = f.data_packet(9, request, object, (entry, 2), define);
+                f.queue.push_back(p);
+            }
         }
-        answer(&f)
+        hr
     };
     SimConnect_SubscribeToSystemEvent(event: u32, name: *const c_char) {
         let mut f = fake();
@@ -552,32 +689,45 @@ export! {
             "Pause_EX1" => Some(0),
             _ => None,
         };
-        if let Some(v) = state {
-            f.queue.push_back(system_event(4, event, v).done());
+        let (hr, ok) = f.call("subscribe");
+        if ok {
+            if let Some(v) = state {
+                f.queue.push_back(system_event(4, event, v).done());
+            }
+            f.subscribed.insert(name, event);
         }
-        f.subscribed.insert(name, event);
-        answer(&f)
+        hr
     };
     SimConnect_RequestSystemState(request: u32, name: *const c_char) {
         let mut f = fake();
         let plan = if string(name) == "FlightPlan" { f.plan.clone() } else { String::new() };
-        f.queue.push_back(Packet::new(15).u32(request).u32(1).u32(0).str(&plan, 260).done());
-        answer(&f)
+        let (hr, ok) = f.call("request_state");
+        if ok {
+            f.queue.push_back(Packet::new(15).u32(request).u32(1).u32(0).str(&plan, 260).done());
+        }
+        hr
     };
     SimConnect_MapClientEventToSimEvent(event: u32, name: *const c_char) {
         let mut f = fake();
-        f.mapped.insert(event, string(name));
-        answer(&f)
+        let (hr, ok) = f.call("map_event");
+        if ok {
+            f.mapped.insert(event, string(name));
+        }
+        hr
     };
     SimConnect_TransmitClientEvent(object: u32, event: u32, value: u32, group: u32, flags: u32) {
         let mut f = fake();
         let name = f.mapped.get(&event).cloned().unwrap_or_default();
         f.log.push(format!("transmit {name} {value} object={object} group={group} flags={flags}"));
-        answer(&f)
+        f.call("transmit").0
     };
     SimConnect_RequestFacilitesList(kind: u32, request: u32) {
         let mut f = fake();
         assert_eq!(kind, 0);
+        let (hr, ok) = f.call("request_list");
+        if !ok {
+            return hr;
+        }
         for (packet, rows) in [&["ZZBB", "ZZAA"][..], &["ZZAA"][..]].iter().enumerate() {
             let mut p = Packet::new(18).u32(request).u32(rows.len() as u32).u32(packet as u32).u32(2);
             for icao in *rows {
@@ -585,19 +735,25 @@ export! {
             }
             f.queue.push_back(p.done());
         }
-        answer(&f)
+        hr
     };
     SimConnect_AddToFacilityDefinition(define: u32, field: *const c_char) {
         let mut f = fake();
-        f.facilities.entry(define).or_default().push(string(field));
-        answer(&f)
+        let (hr, ok) = f.call("add_facility");
+        if ok {
+            f.facilities.entry(define).or_default().push(string(field));
+        }
+        hr
     };
     SimConnect_RequestFacilityData(define: u32, request: u32, icao: *const c_char, _region: *const c_char) {
         let mut f = fake();
         let icao = string(icao);
         f.log.push(format!("airport {icao} {define}"));
-        f.send_facility(define, request, &icao);
-        answer(&f)
+        let (hr, ok) = f.call("request_facility");
+        if ok {
+            f.send_facility(define, request, &icao);
+        }
+        hr
     };
 }
 
