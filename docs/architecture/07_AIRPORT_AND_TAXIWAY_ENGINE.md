@@ -200,6 +200,8 @@ function calibrate(inputs, runways, observedAircraft?) -> CalibrationResult:
 - **Confirmação por estacionamento** (`method=parked-aircraft`): aeronave parada (`onGround`, `gsKt` próximo de zero, valor a definir após medição) e posição lida de `AircraftStateUpdated`; a tolerância é o `RADIUS` do estacionamento (campo documentado).
 - **Onde roda.** Função pura do Taxiway Graph Engine (`IGraphCalibrator`), executada na construção do grafo quando o banco não traz calibração `APPROVED` para o `graph_input_hash` atual. O resultado é mantido em memória; a gravação em `taxi_calibration`/`taxi_geo` só ocorre pela etapa de derivação do pipeline de extração (o banco operacional é somente leitura em voo e só o extrator escreve, ADR-0018): pendência P07-01.
 
+**Emenda de 2026-12-24 (v0.1).** Os testes mostraram que a confirmação por estacionamento pode aprovar uma hipótese espelhada (aeronave parada fora de posição, no ponto espelhado de um estacionamento). Ela foi trocada pela **hipótese prévia**: a convenção de `BIAS` é do simulador, não do aeroporto; a hipótese aprovada sem ambiguidade num aeroporto desempata os aeroportos ambíguos, e nunca contraria uma aprovação clara. A métrica passa a ser a mediana **por pista**, valendo a pior. As duas leituras de `RUNWAY.HEADING` (verdadeira e magnética) são sempre testadas; se aprovarem hipóteses diferentes, o resultado é `AMBIGUOUS`.
+
 #### 3.2.4 Autoteste com hipótese fixa
 
 Se `method=fixed-hypothesis`, a construção do grafo recalcula o erro mediano das arestas `RUNWAY` dessa hipótese; erro maior que `LIMIAR_RESIDUO` dispara a calibração completa e um alerta (`APT_COORD_CALIBRATION_FAILED` se nenhuma passar). Isso detecta aeroporto de terceiros com convenção diferente.

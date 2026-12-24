@@ -90,7 +90,6 @@ pub trait SimLink { // one implementation per simulator
   fn poll(&mut self, now: f64, out: &mut Vec<SimEvent>);
   fn request_airport(&mut self, icao: &str);
   fn execute(&mut self, cmd: &ApprovedCommand) -> Result<(), String>;
-  fn time_scale(&self) -> f64 { 1.0 }
 }
 ```
 
@@ -167,8 +166,10 @@ pub struct ApprovedCommand { /* private fields */ }   // cmd(), audit_id(); only
 pub struct Guard { .. }                                // owns emergency stop, autonomy level, rate limit, pending confirmation
 impl Guard {
   pub fn request(&mut self, req: CommandRequest, grounded: &GroundedValues, now: f64, audit: &mut dyn FnMut(&AuditRecord) -> bool) -> Decision;
-  pub fn confirm(&mut self, id: u64, now: f64, audit: ..) -> Decision;   pub fn reject(&mut self, id: u64, ..);
-  pub fn stop(&mut self); pub fn release(&mut self); pub fn stopped(&self) -> bool;
+  pub fn confirm(&mut self, id: u64, grounded: &GroundedValues, now: f64, audit: ..) -> Decision;   // revalidates with current values
+  pub fn reject(&mut self, id: u64, now: f64, audit: ..);   pub fn expire(&mut self, now: f64, audit: ..) -> Vec<u64>;
+  pub fn stop(&mut self, now: f64, audit: ..);   // always stops, even if the audit fails
+  pub fn set_pm_level(&mut self, level: u8, now: f64, audit: ..); pub fn release(&mut self); pub fn stopped(&self) -> bool;
 }
 pub enum Decision { Approved(ApprovedCommand), NeedsConfirmation { id: u64, expires: f64 }, Denied(Deny) }
 pub enum RequestedBy { User, Pm }   // a click in the window is User: already confirmed, still validated, rate limited and audited
@@ -239,7 +240,7 @@ pub fn hints(ctx: &ParseCtx, lang: Lang) -> Vec<String>;                  // clo
 pub struct Airport { pub icao: String, pub name: String, pub pos: LatLon, pub elev_ft: f64, pub magvar: f64, pub frame: LocalFrame,
   pub calibration: Calibration, pub runways: Vec<Runway>, pub stands: Vec<Stand>, pub graph: Graph, pub stations: Vec<Station>, pub procedures: Vec<RawProcedure>, pub report: QualityReport }
 impl Airport {
-  pub fn build(raw: &RawAirport, parked_at: Option<LatLon>) -> Airport;
+  pub fn build(raw: &RawAirport, prior: Option<u8>) -> Airport;   // prior = BIAS hypothesis already approved at another airport
   pub fn locate(&self, ac: &AircraftState) -> SurfaceLocation;                                   // doc 07 §3.10
   pub fn runway_in_use(&self, env: Option<&Environment>, memory: &mut RunwayMemory, now: f64) -> Option<RunwayDecision>;  // §3.9.1
   pub fn plan_taxi(&self, req: &TaxiRequest) -> Result<TaxiRoute, TaxiError>;                    // §3.5, §3.6
@@ -307,7 +308,7 @@ Regras para não errar:
 
 ## 7. `atc-sim`
 
-- `demo::DemoSim::new(seed) -> DemoSim` implementa `SimLink`. Aeronave simples `ZZ-DMO` (pistão rápido: táxi 15 kt, rotação 90 kt, subida 1.800 ft/min, cruzeiro 220 kt, final 110 kt), curvas a 3°/s, física em passos de 0,1 s de tempo simulado; `time_scale` de 1 a 60.
+- `demo::DemoSim::new(seed) -> DemoSim` implementa `SimLink`. Aeronave simples `ZZ-DMO` (pistão rápido: táxi 15 kt, rotação 90 kt, subida 1.800 ft/min, cruzeiro 220 kt, final 110 kt), curvas a 3°/s, física em passos de 0,1 s de tempo simulado; a aceleração (1 a 60 vezes) é do relógio da sessão.
   - Recebe ordens por `obey(DemoOrder)`: `Pushback { heading_true, meters }`, `Taxi(Vec<LatLon>)`, `LineUp(EndGeo)`, `Takeoff(EndGeo)`, `Climb(f64)`, `Descend(f64)`, `Heading(f64)`, `Direct(LatLon)`, `Approach(EndGeo)`, `GoAround { alt_ft }`, `Hold`, `Shutdown`. Depois do toque, freia, livra na saída seguinte e para.
   - Vento, QNH e temperatura fixos por aeroporto; `inject(Fault)` para testes: `Disconnect`, `Teleport(LatLon)`, `RunwayBlocked(String)`, `RadioFailure`.
 - `simconnect::MsfsLink::open(path: Option<&Path>) -> Result<MsfsLink, String>`: carrega `SimConnect.dll` em tempo de execução (ordem: caminho configurado, pasta do executável, `MSFS_SDK\SimConnect SDK\lib`), sem `.lib`. Laço por `SimConnect_GetNextDispatch` dentro de `poll`. Grupos e taxas do doc 03 §3.7, SimVars dos §3.5–3.6, Facilities do §3.11, comandos do §3.12, reconexão do §3.2.2 (a cada 5 s, sem travar).

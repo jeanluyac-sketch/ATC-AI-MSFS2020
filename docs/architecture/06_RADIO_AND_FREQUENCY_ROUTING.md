@@ -136,6 +136,8 @@ function resolve(radio) -> StationResolution                       # R04 §2 Q03
 - A resolução roda a cada mudança de frequência ativa, de transmissor, de zona e a cada 5 s em voo (para o alcance), e publica evento só quando o resultado muda.
 - A IA não participa: a resolução é inteiramente determinística (ADR-0003).
 
+**Emenda de 2026-12-24 (v0.1).** Uma única candidata no alcance, sem informação contrária do simulador (`identActive` de outro aeroporto ou `typeActive` de outro papel), resolve com `confidence=MEDIUM`, mesmo abaixo de 60 pontos: não há com quem confundi-la, e exigir a confirmação deixaria o rádio mudo em aeronaves que não informam a estação. Para `CENTER`, que o simulador nunca identifica, `centerZoneOk` vale +60 no lugar dessas confirmações, também quando ela é a estação esperada ou a ativa. Dois Centers com pontuação próxima continuam `AMBIGUOUS`.
+
 ### 3.5 Frequências reutilizadas e ambiguidade
 
 - A mesma frequência em vários aeroportos é resolvida por alcance, distância e confirmação do simulador (ATC-005). Com margem pequena entre as duas melhores, o resultado é `AMBIGUOUS`: nenhum controlador responde e o PM ou a UI dizem "frequência compartilhada por X e Y" (R04 §2 Q03).
