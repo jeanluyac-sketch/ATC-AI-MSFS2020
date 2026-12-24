@@ -1,7 +1,7 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { T, Txt, Num, Btn, Field, Mark, Ptt, KeyScroll } from "theme.slint";
 import { App, Cfg, StripData, RadioData, CueData } from "data.slint";
-import { SettingsPage, AboutPage } from "settings.slint";
+import { SettingsPage, AboutPage, VoiceBox } from "settings.slint";
 export { App, Cfg, T }
 
 component Heading inherits Txt {
@@ -213,6 +213,31 @@ component Big inherits VerticalLayout {
     Num { text: root.value; font-size: T.f(root.size); horizontal-alignment: center; }
 }
 
+/// Climb, cruise and descent, with the aircraft where it is now.
+component Profile inherits Rectangle {
+    property <length> top: T.f(18);
+    property <length> ground: self.height - T.f(18);
+    property <length> left: T.f(4);
+    property <length> span: self.width - 2 * self.left;
+    property <length> cruise: self.ground - (self.ground - self.top) * App.profile-cruise;
+    property <length> climb: self.span * App.profile-climb;
+    property <length> ax: self.left + self.span * App.profile-x;
+    property <length> ay: self.ground - (self.ground - self.top) * App.profile-y;
+    accessible-role: image;
+    accessible-label: "Perfil do voo";
+    Rectangle { x: root.left; y: root.ground; width: root.span; height: 1px; background: T.line; }
+    Shape {
+        commands: "M \{root.left / 1px} \{root.ground / 1px} L \{(root.left + root.climb) / 1px} \{root.cruise / 1px} L \{(root.left + root.span - root.climb) / 1px} \{root.cruise / 1px} L \{(root.left + root.span) / 1px} \{root.ground / 1px}";
+        stroke: T.dim;
+        stroke-width: 2px;
+    }
+    Rectangle { x: root.ax - 0.5px; y: root.ay; width: 1px; height: root.ground - root.ay; background: T.amber; }
+    Rectangle { x: root.ax - self.width / 2; y: root.ay - self.height / 2; width: T.f(10); height: self.width; border-radius: self.width / 2; background: T.amber; }
+    Num { x: (parent.width - self.width) / 2; y: root.cruise - self.height - T.f(2); text: App.cruise; color: T.dim; font-size: T.f(12); }
+    Num { x: root.left; y: root.ground + T.f(2); text: App.origin; color: T.dim; font-size: T.f(12); }
+    Num { x: parent.width - self.width - root.left; y: root.ground + T.f(2); text: App.destination; color: T.dim; font-size: T.f(12); }
+}
+
 component FlightView inherits Rectangle {
     VerticalLayout {
         padding: T.f(14);
@@ -234,6 +259,7 @@ component FlightView inherits Rectangle {
             Big { label: "Velocidade no solo"; value: App.speed; size: 22; }
             Big { label: "Proa atual"; value: App.heading; size: 22; }
         }
+        if App.has-profile && root.height >= T.f(330): Profile { height: max(T.f(76), min(T.f(150), root.height - T.f(262))); }
         if App.step >= 0: VerticalLayout {
             spacing: T.f(6);
             HorizontalLayout {
@@ -361,6 +387,19 @@ component Radio inherits Rectangle {
                     spacing: T.f(6);
                     Heading { text: "O COPILOTO PROPÕE"; color: T.amber; }
                     Txt { text: p.text; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: T.f(8);
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Rectangle {
+                                height: T.f(3);
+                                background: T.line;
+                                Rectangle { x: 0; width: parent.width * p.share; background: T.amber; }
+                            }
+                        }
+                        Num { text: p.left + " s"; color: T.dim; font-size: T.f(12); }
+                    }
                     HorizontalLayout {
                         spacing: T.f(6);
                         Btn { text: "Aceitar"; fill: T.amber; ink: T.ink; bold: true; horizontal-stretch: 1; clicked => { App.answer(p.id, true); } }
@@ -519,8 +558,8 @@ component LogView inherits Rectangle {
 component Speak inherits HorizontalLayout {
     in property <bool> small;
     spacing: T.f(6);
-    Ptt { text: root.small ? "RÁDIO" : "Segure: RÁDIO"; key: Cfg.ptt-radio; accent: T.cyan; down => { App.ptt-down(true); } up => { App.ptt-up(); } }
-    Ptt { text: root.small ? "COPILOTO" : "Segure: INTERFONE"; key: Cfg.ptt-intercom; accent: #C3A5DE; down => { App.ptt-down(false); } up => { App.ptt-up(); } }
+    Ptt { text: root.small ? "RÁDIO" : "Segure: RÁDIO"; key: Cfg.ptt-radio; accent: T.cyan; down => { App.ptt-down(true); } up => { App.ptt-up(true); } }
+    Ptt { text: root.small ? "COPILOTO" : "Segure: INTERFONE"; key: Cfg.ptt-intercom; accent: #C3A5DE; down => { App.ptt-down(false); } up => { App.ptt-up(false); } }
 }
 
 component Bottom inherits VerticalLayout {
@@ -538,13 +577,13 @@ component Bottom inherits VerticalLayout {
             min-width: 0px;
             clicked => { App.send(true, c.say); }
         }
-        Btn { text: "Pedir para repetir"; clicked => { App.repeat(); } }
     }
     HorizontalLayout {
         spacing: T.f(16);
-        Heading { text: "CONVERSA"; horizontal-stretch: 1; }
-        Txt { text: App.voice; color: T.dim; font-size: T.f(12); overflow: elide; }
+        Heading { text: "CONVERSA"; }
+        Txt { text: App.voice; color: App.voice-state == 0 ? T.dim : T.amber; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
         Txt { text: App.ai; color: T.dim; font-size: T.f(12); overflow: elide; }
+        Btn { text: "Pedir para repetir"; clicked => { App.repeat(); } }
     }
     LogView { vertical-stretch: 1; min-height: 0px; }
     HorizontalLayout {
@@ -591,6 +630,7 @@ component StartPage inherits Rectangle {
             StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
             StartCard { title: "Configurar voz"; help: "Escolha a tecla de falar, o microfone e o volume."; clicked => { App.page = 1; } }
         }
+        if App.voice-state != 0: VoiceBox { }
         Rectangle {
             border-width: 1px;
             border-color: T.line;
@@ -678,6 +718,11 @@ export component MainWindow inherits Window {
     // Below 900x600 the full layout does not fit.
     property <bool> small: Cfg.compact || self.width < 900px || self.height < 600px;
     init => { Palette.color-scheme = ColorScheme.dark; }
+    property <bool> settings-open: App.page == 1 && !self.small;
+    changed settings-open => {
+        if (self.settings-open) { App.refresh-devices(); }
+        else if (Cfg.capturing != 0) { Cfg.cancel-capture(); }
+    }
 
     if root.small: Compact { width: 100%; height: 100%; }
     if !root.small: VerticalLayout {
@@ -691,16 +736,20 @@ export component MainWindow inherits Window {
             if App.page == 1: SettingsPage { width: 100%; height: 100%; }
             if App.page == 2: AboutPage { width: 100%; height: 100%; }
             if App.page == 0 && App.conn == 0: StartPage { width: 100%; height: 100%; }
-            if App.page == 0 && App.conn != 0: VerticalLayout {
+            if App.page == 0 && App.conn != 0: HorizontalLayout {
                 width: 100%; height: 100%;
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    min-height: 0px;
-                    Strips { width: T.f(300); }
-                    Centre { horizontal-stretch: 1; min-width: 0px; }
-                    Radio { width: T.f(280); }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        Strips { width: T.f(300); }
+                        Centre { horizontal-stretch: 1; min-width: 0px; }
+                    }
+                    Bottom { height: max(T.f(236), min(T.f(330), root.height * 0.37)); }
                 }
-                Bottom { height: max(T.f(236), min(T.f(330), root.height * 0.37)); }
+                Radio { width: T.f(280); }
             }
         }
     }

@@ -15,11 +15,12 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use atc_contracts::atc::{Profile, Station};
-use atc_contracts::sim::FlightRules;
+use atc_contracts::atc::{Lang, Profile, Station};
+use atc_contracts::geo::distance_nm;
+use atc_contracts::sim::{FlightPlan, FlightRules};
 use atc_contracts::ui::{
-    ApiKey, ItemCheck, MapModel, MapOverlay, PttBinding, PttKind, Settings, Strip, StripState,
-    UiCommand, UiModel, UiRadio, UiStation,
+    AircraftSummary, ApiKey, ItemCheck, MapModel, MapOverlay, PttBinding, PttKind, Settings, Strip,
+    StripState, UiCommand, UiModel, UiRadio, UiStation,
 };
 use generated::*;
 use slint::{
@@ -28,6 +29,10 @@ use slint::{
 
 /// Credits of the voices, one per line, shown in "Sobre"; fill in when the voices are chosen (ADR-0021).
 pub const VOICE_CREDITS: &[&str] = &[];
+
+/// Approximate download of the voice files of each language, in MB.
+const VOICE_MB_EN: u32 = 400;
+const VOICE_MB_PT: u32 = 400;
 
 const FULL: LogicalSize = LogicalSize::new(1180.0, 740.0);
 /// Below this the window shows the compact layout, as in `main.slint`.
@@ -102,6 +107,11 @@ fn open(
         if let Some(new) = source() {
             let old = state.model.replace(Some(new.clone()));
             lists.show(&window, old.as_deref(), &new);
+            if let Some((kind, binding)) = new.captured
+                && old.is_none_or(|o| o.captured != new.captured)
+            {
+                bind(&window, &state, kind, binding);
+            }
         }
         lists.draw_map(&window, state.model.borrow().as_deref());
     };
@@ -156,13 +166,18 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
             app.$method(move |$($arg),*| $body);
         }};
     }
+    on!(s, on_refresh_devices() => s.send(UiCommand::RefreshDevices));
+    on!(s, on_install_voice() => {
+        let lang = s.settings.borrow().profile.lang();
+        s.send(UiCommand::InstallVoice(lang));
+    });
     on!(s, on_connect() => s.send(UiCommand::UseMsfs));
     on!(s, on_start_demo() => s.send(UiCommand::StartDemo));
     on!(s, on_stop() => s.send(UiCommand::Stop));
     on!(s, on_resume() => s.send(UiCommand::Resume));
     on!(s, on_set_time_scale(x) => s.send(UiCommand::SetTimeScale(x.into())));
     on!(s, on_ptt_down(radio) => s.send(UiCommand::PttDown(kind(radio))));
-    on!(s, on_ptt_up() => s.send(UiCommand::PttUp));
+    on!(s, on_ptt_up(radio) => s.send(UiCommand::PttUp(kind(radio))));
     on!(s, on_repeat() => s.send(UiCommand::Repeat));
     on!(s, on_swap(com) => s.send(UiCommand::Swap { com: com as u8 }));
     on!(s, on_transmit_on(com) => s.send(UiCommand::SelectTransmitter { com: com as u8 }));
@@ -191,7 +206,7 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
         }
     });
     on!(s, on_set_squawk() => {
-        if let Some(code) = s.model.borrow().as_deref().and_then(assigned_squawk) {
+        if let Some(code) = s.model.borrow().as_deref().and_then(|m| m.assigned_squawk) {
             s.send(UiCommand::SetSquawk(code));
         }
     });
@@ -278,6 +293,12 @@ fn show_settings(window: &MainWindow, s: &Settings) {
     let scale = s.ui_scale.clamp(0.8, 1.5);
     cfg.set_scale(scale);
     window.global::<T>().set_scale(scale);
+    let (lang, mb) = match s.profile.lang() {
+        Lang::En => ("inglês", VOICE_MB_EN),
+        Lang::Pt => ("português", VOICE_MB_PT),
+    };
+    let offer = format!("Baixar vozes em {lang} (cerca de {mb} MB)");
+    window.global::<App>().set_voice_offer(offer.into());
 }
 
 fn connect_settings(window: &MainWindow, state: &Rc<State>) {
@@ -333,30 +354,50 @@ fn connect_settings(window: &MainWindow, state: &Rc<State>) {
         s.save(Settings { pm_level, ..old });
     });
     let (weak, s) = (window.as_weak(), state.clone());
-    cfg.on_bind_key(move |radio, text| {
-        let mut new = s.settings.borrow().clone();
-        let Some(key) = format::virtual_key(&text).map(PttBinding::Key) else {
-            return false;
-        };
-        let (this, other) = if radio {
-            (&mut new.ptt_radio, new.ptt_intercom)
-        } else {
-            (&mut new.ptt_intercom, new.ptt_radio)
-        };
-        if key == other {
-            return false;
-        }
-        *this = key;
+    cfg.on_capture(move |which| {
         if let Some(window) = weak.upgrade() {
-            show_settings(&window, &new);
+            let cfg = window.global::<Cfg>();
+            cfg.set_capture_error("".into());
+            cfg.set_capturing(which);
         }
-        s.save(new);
-        true
+        s.send(UiCommand::CapturePtt(kind(which == 1)));
+    });
+    let (weak, s) = (window.as_weak(), state.clone());
+    cfg.on_cancel_capture(move || {
+        if let Some(window) = weak.upgrade() {
+            window.global::<Cfg>().set_capturing(0);
+        }
+        s.send(UiCommand::CancelCapture);
     });
     let s = state.clone();
     cfg.on_set_api_key(move |key| s.send(UiCommand::SetApiKey(ApiKey(key.trim().into()))));
     let s = state.clone();
     cfg.on_clear_api_key(move || s.send(UiCommand::ClearApiKey));
+}
+
+/// Takes the button the application captured, if the window is still waiting for it.
+fn bind(window: &MainWindow, state: &State, kind: PttKind, binding: PttBinding) {
+    let cfg = window.global::<Cfg>();
+    let waiting = match kind {
+        PttKind::Radio => 1,
+        PttKind::Intercom => 2,
+    };
+    if cfg.get_capturing() != waiting {
+        return;
+    }
+    cfg.set_capturing(0);
+    let mut new = state.settings.borrow().clone();
+    let (this, other) = match kind {
+        PttKind::Radio => (&mut new.ptt_radio, new.ptt_intercom),
+        PttKind::Intercom => (&mut new.ptt_intercom, new.ptt_radio),
+    };
+    if binding == other {
+        cfg.set_capture_error("Esse botão já é usado para a outra fala. Escolha outro.".into());
+        return;
+    }
+    *this = binding;
+    show_settings(window, &new);
+    state.save(new);
 }
 
 fn rows<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
@@ -398,6 +439,8 @@ struct MapKey {
 
 struct Lists {
     alerts: Rc<VecModel<SharedString>>,
+    inputs: Rc<VecModel<SharedString>>,
+    outputs: Rc<VecModel<SharedString>>,
     open_strips: Rc<VecModel<StripData>>,
     old_strips: Rc<VecModel<StripData>>,
     radios: Rc<VecModel<RadioData>>,
@@ -421,6 +464,8 @@ impl Lists {
         }
         Self {
             alerts: list!(set_alerts),
+            inputs: list!(set_inputs),
+            outputs: list!(set_outputs),
             open_strips: list!(set_open_strips),
             old_strips: list!(set_old_strips),
             radios: list!(set_radios),
@@ -456,8 +501,23 @@ impl Lists {
         app.set_next_tuned(m.radios.iter().any(|r| Some(r.active) == next));
 
         let squawk = |code: Option<u16>| code.map(|c| format!("{c:04}")).unwrap_or_default();
-        app.set_squawk_assigned(squawk(assigned_squawk(m)).into());
+        app.set_squawk_assigned(squawk(m.assigned_squawk).into());
         app.set_squawk_now(squawk(m.aircraft.as_ref().and_then(|a| a.squawk)).into());
+
+        let (files, progress) = format::voice_files(&m.voice);
+        app.set_voice_state(files);
+        app.set_voice_progress(progress);
+        app.set_has_api_key(m.has_api_key);
+        app.set_memory(format::memory(m.memory).into());
+
+        let profile = m.aircraft.as_ref().and_then(|a| profile(&m.plan, a));
+        app.set_has_profile(profile.is_some());
+        if let Some([x, y, cruise, climb]) = profile {
+            app.set_profile_x(x);
+            app.set_profile_y(y);
+            app.set_profile_cruise(cruise);
+            app.set_profile_climb(climb);
+        }
 
         app.set_has_aircraft(m.aircraft.is_some());
         if let Some(a) = &m.aircraft {
@@ -481,13 +541,21 @@ impl Lists {
             &self.alerts,
             m.alerts.iter().map(|a| a.as_str().into()).collect(),
         );
+        for (list, names) in [(&self.inputs, &m.inputs), (&self.outputs, &m.outputs)] {
+            sync(list, names.iter().map(|n| n.as_str().into()).collect());
+        }
         sync(
             &self.proposals,
             m.proposals
                 .iter()
-                .map(|p| ProposalData {
-                    id: p.id.to_string().into(),
-                    text: p.text.as_str().into(),
+                .map(|p| {
+                    let (left, share) = format::time_left(p.expires, m.now);
+                    ProposalData {
+                        id: p.id.to_string().into(),
+                        text: p.text.as_str().into(),
+                        left,
+                        share,
+                    }
                 })
                 .collect(),
         );
@@ -638,7 +706,14 @@ fn show_plan(window: &MainWindow, m: &UiModel) {
         }
         text
     };
-    window.global::<App>().set_plan(text.into());
+    let app = window.global::<App>();
+    app.set_plan(text.into());
+    app.set_origin(p.origin.as_deref().unwrap_or("").into());
+    app.set_destination(p.destination.as_deref().unwrap_or("").into());
+    let cruise = p
+        .cruise_ft
+        .map(|ft| format!("{} pés", format::thousands(ft.into())));
+    app.set_cruise(cruise.unwrap_or_default().into());
     cfg.set_plan_from(p.origin.as_deref().unwrap_or("").into());
     cfg.set_plan_to(p.destination.as_deref().unwrap_or("").into());
     cfg.set_plan_ifr(p.rules != Some(FlightRules::Vfr));
@@ -751,22 +826,36 @@ fn strip_data(s: &Strip, m: &UiModel) -> StripData {
     }
 }
 
-/// shortcut: the model has no assigned squawk, so it is read from the strips; replace when `UiModel` carries it.
-fn assigned_squawk(m: &UiModel) -> Option<u16> {
-    m.strips
-        .iter()
-        .rev()
-        .filter(|s| s.state != StripState::Superseded)
-        .flat_map(|s| &s.items)
-        .find(|i| {
-            let label = i.label.to_lowercase();
-            label.contains("squawk") || label.contains("transponder")
-        })
-        .and_then(|i| i.value.trim().parse().ok())
+/// Distance flown, height, cruise height and share of the climb, from 0 to 1, with the ground at 0.
+///
+/// `None` unless the plan locates both ends. Climb and descent are a sketch of 3 NM per 1,000 ft.
+fn profile(plan: &FlightPlan, a: &AircraftSummary) -> Option<[f32; 4]> {
+    let (from, to) = (plan.waypoints.first()?, plan.waypoints.last()?);
+    if plan.origin.as_ref() != Some(&from.id) || plan.destination.as_ref() != Some(&to.id) {
+        return None;
+    }
+    let total = distance_nm(from.pos?, to.pos?);
+    let cruise = f64::from(plan.cruise_ft.filter(|&ft| ft > 0)?);
+    let left = a.dest_nm?;
+    if total < 1.0 {
+        return None;
+    }
+    let top = cruise.max(a.alt_ft);
+    // Steps smaller than a pixel would redraw for nothing.
+    let step = |v: f64| ((v.clamp(0.0, 1.0) * 500.0).round() / 500.0) as f32;
+    Some([
+        step(1.0 - left / total),
+        step(a.alt_ft / top),
+        step(cruise / top),
+        step((cruise / 1000.0 * 3.0 / total).min(0.5)),
+    ])
 }
 
 #[cfg(test)]
 mod tests {
+    use atc_contracts::geo::LatLon;
+    use atc_contracts::sim::Waypoint;
+
     use super::*;
 
     #[test]
@@ -783,6 +872,39 @@ mod tests {
         );
         assert!(parse_plan("", "ZZBB", true, "9000").is_err());
         assert!(parse_plan("ZZAA", "ZZBB", true, "FL90").is_err());
+    }
+
+    #[test]
+    fn profile_needs_both_ends_of_the_plan() {
+        let point = |id: &str, lat| Waypoint {
+            id: id.into(),
+            pos: Some(LatLon { lat, lon: 0.0 }),
+        };
+        let mut plan = FlightPlan {
+            origin: Some("ZZAA".into()),
+            destination: Some("ZZBB".into()),
+            cruise_ft: Some(9000),
+            waypoints: vec![point("ZZAA", 0.0), point("ZZBB", 2.0)],
+            ..UiModel::default().plan
+        };
+        let mut a = AircraftSummary {
+            title: String::new(),
+            on_ground: false,
+            alt_ft: 4500.0,
+            gs_kt: 0.0,
+            vs_fpm: 0.0,
+            hdg_mag: 0.0,
+            squawk: None,
+            dest_nm: Some(90.0),
+            dest_bearing_mag: None,
+        };
+        // Two degrees of latitude are 120 NM.
+        assert_eq!(profile(&plan, &a), Some([0.25, 0.5, 1.0, 0.224]));
+        a.dest_nm = None;
+        assert_eq!(profile(&plan, &a), None);
+        a.dest_nm = Some(90.0);
+        plan.waypoints.pop();
+        assert_eq!(profile(&plan, &a), None);
     }
 
     #[test]

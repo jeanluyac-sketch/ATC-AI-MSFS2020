@@ -23,7 +23,8 @@ export struct RadioData {
 export struct CueData { title: string, say: string, primary: bool }
 /// kind: 0 pilot, 1 controller, 2 PM on the radio, 3 intercom, 4 system.
 export struct LogData { time: string, who: string, kind: int, text: string }
-export struct ProposalData { id: string, text: string }
+/// `left`: seconds to answer; `share`: part of the time still left, 0 to 1.
+export struct ProposalData { id: string, text: string, left: int, share: float }
 export struct LabelData { x: length, y: length, text: string }
 export struct ShapeData { x: length, y: length, commands: string }
 
@@ -55,6 +56,14 @@ export global App {
     in property <[CueData]> cues;
     in property <[LogData]> log;
     in property <string> voice;
+    /// 0 installed, 1 not installed, 2 downloading, 3 failed.
+    in property <int> voice-state;
+    in property <float> voice-progress;
+    in property <string> voice-offer;
+    in property <[string]> inputs;
+    in property <[string]> outputs;
+    in property <bool> has-api-key;
+    in property <string> memory;
     in property <string> ai;
     in property <string> plan;
     in property <string> pending-item;
@@ -65,6 +74,16 @@ export global App {
     in property <string> altitude;
     in property <string> speed;
     in property <string> heading;
+
+    /// Flight profile, from 0 to 1: distance flown, height and where the climb ends.
+    in property <bool> has-profile;
+    in property <float> profile-x;
+    in property <float> profile-y;
+    in property <float> profile-cruise;
+    in property <float> profile-climb;
+    in property <string> cruise;
+    in property <string> origin;
+    in property <string> destination;
 
     in property <bool> has-map;
     in-out property <length> map-w;
@@ -85,6 +104,8 @@ export global App {
     in-out property <int> page;
     in-out property <string> plan-error;
 
+    callback refresh-devices();
+    callback install-voice();
     callback connect();
     callback start-demo();
     callback stop();
@@ -92,7 +113,7 @@ export global App {
     callback set-time-scale(float);
     callback toggle-compact();
     callback ptt-down(bool);
-    callback ptt-up();
+    callback ptt-up(bool);
     callback send(bool, string);
     callback repeat();
     callback tune-standby(int, string) -> bool;
@@ -130,8 +151,11 @@ export global Cfg {
 
     callback save();
     callback set-pm-level(int);
-    /// Radio or intercom, and the text of the key; false when the key cannot be used.
-    callback bind-key(bool, string) -> bool;
+    /// Button being captured by the application: 0 none, 1 radio, 2 intercom.
+    in-out property <int> capturing;
+    in-out property <string> capture-error;
+    callback capture(int);
+    callback cancel-capture();
     callback set-api-key(string);
     callback clear-api-key();
 }

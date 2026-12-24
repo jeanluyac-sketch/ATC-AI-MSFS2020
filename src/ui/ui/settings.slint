@@ -29,40 +29,103 @@ component Line inherits HorizontalLayout {
     @children
 }
 
-component KeyBind inherits Line {
+component PttBind inherits Line {
     in property <string> key;
-    in property <bool> radio;
-    property <bool> waiting;
-    property <string> error;
+    in property <int> which;
+    property <bool> waiting: Cfg.capturing == root.which;
+    changed waiting => { if (!self.waiting && catch.has-focus) { change.focus(); } }
     Rectangle {
         horizontal-stretch: 1;
         min-height: T.f(28);
         border-radius: 3px;
-        border-width: catch.has-focus ? 2px : 1px;
-        border-color: catch.has-focus ? T.amber : T.line;
+        border-width: root.waiting ? 2px : 1px;
+        border-color: root.waiting ? T.amber : T.line;
         background: T.bg;
         catch := FocusScope {
             focus-on-tab-navigation: false;
             focus-on-click: false;
+            // The application reads the button; here the keys are only kept from doing something else.
             key-pressed(e) => {
-                if (e.repeat) { return accept; }
-                if (e.text != Key.Escape && !Cfg.bind-key(root.radio, e.text)) {
-                    root.error = "Essa tecla não serve. Tente outra.";
-                    return accept;
-                }
-                root.error = "";
-                change.focus();
+                if (e.text == Key.Escape) { change.focus(); }
                 accept
             }
-            changed has-focus => { root.waiting = self.has-focus; }
+            changed has-focus => {
+                if (self.has-focus) { Cfg.capture(root.which); }
+                else if (root.waiting) { Cfg.cancel-capture(); }
+            }
         }
         Txt {
             x: T.f(8);
-            text: root.waiting ? (root.error != "" ? root.error : "Aperte a tecla… (Esc cancela)") : root.key;
+            width: parent.width - T.f(16);
+            overflow: elide;
+            text: root.waiting ? "Aperte a tecla ou o botão… (Esc cancela)" : root.key;
             color: root.waiting ? T.amber : T.text;
         }
     }
-    change := Btn { text: "Trocar tecla"; clicked => { catch.focus(); } }
+    change := Btn { text: "Trocar"; accessible-label: "Trocar o botão: " + root.label; clicked => { catch.focus(); } }
+}
+
+/// Drop-down that opens in place; an empty name is the default of Windows.
+component Device inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> names;
+    in-out property <string> current;
+    property <bool> open;
+    spacing: T.f(4);
+    function pick(name: string) {
+        root.current = name;
+        root.open = false;
+        Cfg.save();
+        head.focus();
+    }
+    Line {
+        label: root.label;
+        head := Btn {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: (root.current == "" ? "Padrão do Windows" : root.current) + (root.open ? "  ▴" : "  ▾");
+            accessible-label: root.label + ": " + self.text;
+            clicked => { root.open = !root.open; }
+        }
+    }
+    if root.open: HorizontalLayout {
+        padding-left: T.f(158);
+        VerticalLayout {
+            spacing: T.f(2);
+            Btn { text: "Padrão do Windows"; option: true; selected: root.current == ""; clicked => { root.pick(""); } }
+            for n in root.names: Btn { text: n; min-width: 0px; option: true; selected: root.current == n; clicked => { root.pick(n); } }
+            if root.names.length == 0: Help { text: "Nenhum outro aparelho encontrado."; }
+        }
+    }
+}
+
+/// Shown while the voice files are missing.
+export component VoiceBox inherits Rectangle {
+    border-width: 1px;
+    border-color: T.amber;
+    border-radius: 3px;
+    VerticalLayout {
+        padding: T.f(12);
+        spacing: T.f(8);
+        Txt {
+            text: App.voice-state == 2 ? "Baixando as vozes: " + App.voice-progress + " %" : App.voice-state == 3 ? App.voice : "As vozes ainda não estão neste computador.";
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        if App.voice-state == 2: Rectangle {
+            height: T.f(6);
+            background: T.line;
+            Rectangle { x: 0; width: parent.width * App.voice-progress / 100; background: T.amber; }
+        }
+        HorizontalLayout {
+            spacing: T.f(12);
+            Help { text: "Sem elas, você usa tudo por texto: lê o controlador e escreve ou clica no que quer dizer."; horizontal-stretch: 1; }
+            if App.voice-state != 2: VerticalLayout {
+                alignment: center;
+                Btn { text: App.voice-offer; fill: T.amber; ink: T.ink; bold: true; clicked => { App.install-voice(); } }
+            }
+        }
+    }
 }
 
 component Percent inherits Line {
@@ -109,18 +172,13 @@ export component SettingsPage inherits Page {
             alignment: start;
             Section {
                 title: "Voz";
-                Help { text: "Segure a tecla enquanto fala e solte quando terminar."; }
-                KeyBind { label: "Falar no rádio"; radio: true; key: Cfg.ptt-radio; }
-                KeyBind { label: "Falar com o copiloto"; radio: false; key: Cfg.ptt-intercom; }
-                Line {
-                    label: "Microfone";
-                    Field { hint: "Padrão do Windows"; text <=> Cfg.input-device; horizontal-stretch: 1; committed => { Cfg.save(); } }
-                }
-                Line {
-                    label: "Saída de som";
-                    Field { hint: "Padrão do Windows"; text <=> Cfg.output-device; horizontal-stretch: 1; committed => { Cfg.save(); } }
-                }
-                Help { text: "Para usar outro aparelho, escreva o nome dele como aparece nas configurações de som do Windows."; }
+                if App.voice-state != 0: VoiceBox { }
+                Help { text: "Segure o botão enquanto fala e solte quando terminar. Pode ser uma tecla ou um botão do joystick."; }
+                PttBind { label: "Falar no rádio"; which: 1; key: Cfg.ptt-radio; }
+                PttBind { label: "Falar com o copiloto"; which: 2; key: Cfg.ptt-intercom; }
+                if Cfg.capture-error != "": Txt { text: Cfg.capture-error; color: T.amber; wrap: word-wrap; }
+                Device { label: "Microfone"; names: App.inputs; current <=> Cfg.input-device; }
+                Device { label: "Saída de som"; names: App.outputs; current <=> Cfg.output-device; }
                 Percent { label: "Volume"; value <=> Cfg.volume; }
                 Percent { label: "Som de rádio"; value <=> Cfg.radio-effect; }
                 Help { text: "0 % deixa a voz limpa; 100 % deixa a voz chiada, como num rádio de verdade."; }
@@ -205,18 +263,21 @@ export component SettingsPage inherits Page {
                 title: "Inteligência artificial (opcional)";
                 Check { text: "Usar IA para frases mais naturais"; checked: Cfg.ai-enabled; toggled => { Cfg.ai-enabled = !Cfg.ai-enabled; Cfg.save(); } }
                 Help { text: "Precisa de internet e de uma chave da Anthropic, cobrada à parte. Sem ela, tudo continua funcionando."; }
-                HorizontalLayout {
+                if App.has-api-key: HorizontalLayout {
+                    spacing: T.f(8);
+                    VerticalLayout { alignment: center; Mark { kind: 1; } }
+                    Txt { text: "Chave guardada no cofre de senhas do Windows"; wrap: word-wrap; horizontal-stretch: 1; }
+                    Btn { text: "Apagar chave"; clicked => { Cfg.clear-api-key(); } }
+                }
+                if !App.has-api-key: HorizontalLayout {
                     spacing: T.f(8);
                     key := Field { hint: "Cole a chave aqui"; secret: true; horizontal-stretch: 1; accepted => { store.clicked(); } }
                     store := Btn {
                         text: "Guardar chave";
-                        clicked => {
-                            if (key.text != "") { Cfg.set-api-key(key.text); key.text = ""; note.text = "Chave enviada para o cofre de senhas do Windows."; }
-                        }
+                        clicked => { if (key.text != "") { Cfg.set-api-key(key.text); key.text = ""; } }
                     }
-                    Btn { text: "Apagar chave"; clicked => { key.text = ""; Cfg.clear-api-key(); note.text = "Pedido para apagar a chave enviado."; } }
                 }
-                note := Help { text: "Por segurança, a chave some deste campo assim que é guardada."; }
+                if !App.has-api-key: Help { text: "Ela vai para o cofre de senhas do Windows e some deste campo assim que é guardada."; }
             }
             Section {
                 title: "Janela";
@@ -240,6 +301,7 @@ export component AboutPage inherits Page {
         alignment: start;
         Txt { text: "ATC AI para MSFS 2020"; font-size: T.f(22); font-weight: 700; }
         Txt { text: "Versão " + App.version; }
+        Txt { text: App.memory; }
         HorizontalLayout {
             spacing: T.f(8);
             VerticalLayout { alignment: center; Mark { kind: 4; ink: T.amber; } }

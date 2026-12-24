@@ -1,7 +1,9 @@
 //! Opens the window with made-up models.
 //!
-//! `cargo run -p atc-ui --example preview -- [scene] [--page N] [--size WxH] [--scale S] [--shot file.png]`
-//! Scenes: idle, taxi, flight, stopped, compact. Pages: 0 flight, 1 settings, 2 about.
+//! `--live` changes the model 10 times a second, with 200 lines of conversation.
+//!
+//! `cargo run -p atc-ui --example preview -- [scene] [--page N] [--size WxH] [--scale S] [--shot file.png] [--live]`
+//! Scenes: idle, taxi, flight, stopped, compact, novoice, proposal. Pages: 0 flight, 1 settings, 2 about.
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -9,7 +11,7 @@ use std::sync::mpsc::channel;
 use atc_contracts::atc::{LogLine, Origin, Phase, Role, Speaker, Station};
 use atc_contracts::geo::{LatLon, Xy};
 use atc_contracts::guard::SimCommand;
-use atc_contracts::sim::{FlightPlan, FlightRules, Hz};
+use atc_contracts::sim::{FlightPlan, FlightRules, Hz, Waypoint};
 use atc_contracts::ui::*;
 
 fn main() -> Result<(), String> {
@@ -26,6 +28,11 @@ fn main() -> Result<(), String> {
         "idle" => idle(),
         "taxi" | "compact" => taxi(),
         "flight" => flight(),
+        "novoice" => UiModel {
+            voice: VoiceStatus::NotInstalled,
+            ..idle()
+        },
+        "proposal" => proposal(),
         "stopped" => UiModel {
             stopped: true,
             ..taxi()
@@ -42,8 +49,16 @@ fn main() -> Result<(), String> {
             .unwrap_or(1.0),
         ..Settings::default()
     };
-    let mut once = Some(model);
-    let source = move || once.take();
+    let mut once = Some(model.clone());
+    let live = args.iter().any(|a| a == "--live");
+    let mut n = 0;
+    let source = move || {
+        if !live {
+            return once.take();
+        }
+        n += 1;
+        Some(Arc::new(moving(&model, n)))
+    };
 
     if let Some(file) = option("--shot") {
         let page = option("--page").and_then(|p| p.parse().ok()).unwrap_or(0);
@@ -127,37 +142,39 @@ fn log(lines: &[(f64, Speaker, &str)]) -> Vec<LogLine> {
 
 fn idle() -> UiModel {
     UiModel {
-        conn: Conn::Idle,
-        demo: false,
-        time_scale: 1.0,
-        callsign: String::new(),
-        aircraft: None,
-        airport: None,
-        phase: Phase::Initializing,
-        radios: vec![],
-        transmitter: None,
-        active: None,
-        expected: None,
-        strips: vec![],
-        cues: vec![],
-        log: vec![],
-        map: None,
-        overlay: MapOverlay::default(),
-        proposals: vec![],
-        alerts: vec![],
-        voice: VoiceStatus::Idle,
-        ai: AiStatus::Off,
-        pm_level: 1,
-        stopped: false,
-        plan: FlightPlan {
-            rules: None,
-            origin: None,
-            destination: None,
-            cruise_ft: None,
-            waypoints: vec![],
-            source: Origin::User,
+        inputs: vec!["Microfone (USB)".into(), "Headset".into()],
+        outputs: vec!["Alto-falantes".into(), "Headset".into()],
+        memory: MemoryUse {
+            app_mb: 8.0,
+            voice_mb: None,
         },
+        ..UiModel::default()
     }
+}
+
+/// The `n`-th tenth of a second of a scene.
+fn moving(start: &UiModel, n: u32) -> UiModel {
+    let mut m = start.clone();
+    let t = f64::from(n) / 10.0;
+    m.now += t;
+    if let Some((p, _)) = &mut m.overlay.aircraft {
+        p.x += (t * 6.0) % 600.0;
+    }
+    if let Some(a) = &mut m.aircraft {
+        a.alt_ft += 100.0 * (t / 5.0).sin();
+        a.gs_kt += 3.0 * t.sin();
+        a.dest_nm = a.dest_nm.map(|nm| nm - (t * 0.07) % 30.0);
+    }
+    // One more line every two seconds, always 200.
+    let first = n as usize / 20;
+    m.log = (first..first + 200)
+        .map(|i| {
+            let mut line = start.log[i % start.log.len()].clone();
+            line.t = i as f64 * 2.0;
+            line
+        })
+        .collect();
+    m
 }
 
 fn taxi() -> UiModel {
@@ -322,9 +339,16 @@ fn taxi() -> UiModel {
             origin: Some("ZZAA".into()),
             destination: Some("ZZBB".into()),
             cruise_ft: Some(9000),
-            waypoints: vec![],
+            waypoints: [("ZZAA", 0.0), ("ZZBB", 2.0)]
+                .map(|(id, lon)| Waypoint {
+                    id: id.into(),
+                    pos: Some(LatLon { lat: 0.0, lon }),
+                })
+                .to_vec(),
             source: Origin::User,
         },
+        assigned_squawk: Some(4271),
+        now: 100.0,
         ..idle()
     }
 }
@@ -491,7 +515,19 @@ fn flight() -> UiModel {
                 "Posso deixar 119.100 na espera do COM1. Você aceita?",
             ),
         ]),
+        now: 1811.0,
         pm_level: 2,
         ..taxi()
+    }
+}
+
+fn proposal() -> UiModel {
+    let mut m = flight();
+    // Only the proposal in the way: the second radio is off.
+    m.radios[1].status = UiStation::Off;
+    UiModel {
+        voice: VoiceStatus::NotInstalled,
+        has_api_key: true,
+        ..m
     }
 }

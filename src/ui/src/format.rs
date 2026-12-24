@@ -1,8 +1,9 @@
 //! Model values as the text shown in the window.
 
 use atc_contracts::atc::{Phase, Role, Speaker};
+use atc_contracts::guard::CONFIRM_WINDOW_S;
 use atc_contracts::sim::Hz;
-use atc_contracts::ui::{AiStatus, Conn, PttBinding, VoiceStatus};
+use atc_contracts::ui::{AiStatus, Conn, MemoryUse, PttBinding, VoiceStatus};
 
 pub fn freq(hz: Hz) -> String {
     let khz = (hz + 500) / 1000;
@@ -146,7 +147,9 @@ pub fn conn(c: &Conn) -> (i32, String) {
 
 pub fn voice(v: &VoiceStatus) -> String {
     match v {
-        VoiceStatus::Idle => "Voz: em descanso".into(),
+        VoiceStatus::NotInstalled => "Voz: não instalada, use o texto".into(),
+        VoiceStatus::Downloading(n) => format!("Voz: baixando {n} %"),
+        VoiceStatus::Idle => "Voz: pronta (fechada)".into(),
         VoiceStatus::Loading => "Voz: carregando…".into(),
         VoiceStatus::Ready => "Voz: pronta".into(),
         VoiceStatus::Listening => "Voz: ouvindo você…".into(),
@@ -154,6 +157,29 @@ pub fn voice(v: &VoiceStatus) -> String {
         VoiceStatus::Speaking => "Voz: falando".into(),
         VoiceStatus::Unavailable(why) => format!("Voz indisponível: {why}"),
     }
+}
+
+/// `voice-state` and `voice-progress` of the window.
+pub fn voice_files(v: &VoiceStatus) -> (i32, f32) {
+    match v {
+        VoiceStatus::NotInstalled => (1, 0.0),
+        VoiceStatus::Downloading(n) => (2, (*n).min(100).into()),
+        VoiceStatus::Unavailable(_) => (3, 0.0),
+        _ => (0, 0.0),
+    }
+}
+
+pub fn memory(m: MemoryUse) -> String {
+    let voice = m
+        .voice_mb
+        .map_or("voz fechada".into(), |mb| format!("voz {mb:.0} MB"));
+    format!("Memória agora: app {:.0} MB, {voice}", m.app_mb)
+}
+
+/// Whole seconds left to answer a proposal and the part of the time they are.
+pub fn time_left(expires: f64, now: f64) -> (i32, f32) {
+    let left = (expires - now).clamp(0.0, CONFIRM_WINDOW_S).ceil();
+    (left as i32, (left / CONFIRM_WINDOW_S) as f32)
 }
 
 pub fn ai(a: &AiStatus) -> String {
@@ -176,51 +202,46 @@ pub fn speaker(s: &Speaker) -> (i32, String) {
     }
 }
 
-/// Text of each special key in Slint, its Windows virtual key and its name.
-const KEYS: [(char, u16, &str); 21] = [
-    ('\u{0010}', 0xA0, "Shift esquerdo"),
-    ('\u{0015}', 0xA1, "Shift direito"),
-    ('\u{0011}', 0xA2, "Ctrl esquerdo"),
-    ('\u{0016}', 0xA3, "Ctrl direito"),
-    ('\u{0012}', 0xA4, "Alt"),
-    ('\u{0013}', 0xA5, "Alt Gr"),
-    (' ', 0x20, "Espaço"),
-    ('\t', 0x09, "Tab"),
-    ('\u{0014}', 0x14, "Caps Lock"),
-    ('\u{F700}', 0x26, "Seta para cima"),
-    ('\u{F701}', 0x28, "Seta para baixo"),
-    ('\u{F702}', 0x25, "Seta para a esquerda"),
-    ('\u{F703}', 0x27, "Seta para a direita"),
-    ('\u{F727}', 0x2D, "Insert"),
-    ('\u{007f}', 0x2E, "Delete"),
-    ('\u{F729}', 0x24, "Home"),
-    ('\u{F72B}', 0x23, "End"),
-    ('\u{F72C}', 0x21, "Page Up"),
-    ('\u{F72D}', 0x22, "Page Down"),
-    ('\u{F72F}', 0x91, "Scroll Lock"),
-    ('\u{F730}', 0x13, "Pause"),
+/// Name of each special Windows virtual key.
+const KEYS: [(u16, &str); 21] = [
+    (0xA0, "Shift esquerdo"),
+    (0xA1, "Shift direito"),
+    (0xA2, "Ctrl esquerdo"),
+    (0xA3, "Ctrl direito"),
+    (0xA4, "Alt"),
+    (0xA5, "Alt Gr"),
+    (0x20, "Espaço"),
+    (0x09, "Tab"),
+    (0x14, "Caps Lock"),
+    (0x26, "Seta para cima"),
+    (0x28, "Seta para baixo"),
+    (0x25, "Seta para a esquerda"),
+    (0x27, "Seta para a direita"),
+    (0x2D, "Insert"),
+    (0x2E, "Delete"),
+    (0x24, "Home"),
+    (0x23, "End"),
+    (0x21, "Page Up"),
+    (0x22, "Page Down"),
+    (0x91, "Scroll Lock"),
+    (0x13, "Pause"),
 ];
-
-/// Windows virtual key of a key event of Slint; `None` for keys that depend on the keyboard layout.
-pub fn virtual_key(text: &str) -> Option<u16> {
-    let c = text.chars().next()?;
-    match c {
-        'a'..='z' | 'A'..='Z' | '0'..='9' => Some(c.to_ascii_uppercase() as u16),
-        '\u{F704}'..='\u{F71B}' => Some(0x70 + (c as u32 - 0xF704) as u16),
-        _ => KEYS.iter().find(|k| k.0 == c).map(|k| k.1),
-    }
-}
 
 pub fn binding(b: PttBinding) -> String {
     match b {
-        PttBinding::Joy { device, button } => format!("Joystick {device}, botão {button}"),
+        // Counted from 1, as in the Windows joystick panel.
+        PttBinding::Joy { device, button } => format!(
+            "Joystick {}, botão {}",
+            u16::from(device) + 1,
+            u16::from(button) + 1
+        ),
         PttBinding::Key(vk) => match vk {
             0x30..=0x39 | 0x41..=0x5A => format!("Tecla {}", vk as u8 as char),
             0x70..=0x87 => format!("F{}", vk - 0x6F),
             _ => KEYS
                 .iter()
-                .find(|k| k.1 == vk)
-                .map_or(format!("Tecla nº {vk}"), |k| k.2.into()),
+                .find(|k| k.0 == vk)
+                .map_or(format!("Tecla nº {vk}"), |k| k.1.into()),
         },
     }
 }
@@ -269,11 +290,27 @@ mod tests {
     }
 
     #[test]
+    fn countdown_and_memory() {
+        assert_eq!(time_left(130.0, 100.0), (30, 1.0));
+        assert_eq!(time_left(130.0, 122.6), (8, (8.0 / 30.0) as f32));
+        assert_eq!(time_left(130.0, 140.0), (0, 0.0));
+        let mut m = MemoryUse {
+            app_mb: 7.6,
+            voice_mb: None,
+        };
+        assert_eq!(memory(m), "Memória agora: app 8 MB, voz fechada");
+        m.voice_mb = Some(371.2);
+        assert_eq!(memory(m), "Memória agora: app 8 MB, voz 371 MB");
+    }
+
+    #[test]
     fn keys() {
-        assert_eq!(virtual_key("\u{0016}"), Some(0xA3));
-        assert_eq!(virtual_key("\u{F70F}"), Some(0x7B));
         assert_eq!(binding(PttBinding::Key(0x7B)), "F12");
         assert_eq!(binding(PttBinding::Key(0xA3)), "Ctrl direito");
-        assert_eq!(virtual_key("ç"), None);
+        let joy = PttBinding::Joy {
+            device: 0,
+            button: 0,
+        };
+        assert_eq!(binding(joy), "Joystick 1, botão 1");
     }
 }
