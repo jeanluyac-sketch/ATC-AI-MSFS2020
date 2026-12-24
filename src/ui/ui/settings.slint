@@ -179,6 +179,7 @@ export component SettingsPage inherits Page {
                 PttBind { label: "Falar com o copiloto"; which: 2; key: Cfg.ptt-intercom; }
                 if Cfg.capture-error != "": Txt { text: Cfg.capture-error; color: T.amber; wrap: word-wrap; }
                 Device { label: "Microfone"; names: App.inputs; current <=> Cfg.input-device; }
+                Help { text: "Depois de cada fala, o microfone fica aberto por até 20 segundos, para a próxima começar sem atraso. O que ele ouve com o botão solto não é guardado."; }
                 Device { label: "Saída de som"; names: App.outputs; current <=> Cfg.output-device; }
                 Percent { label: "Volume"; value <=> Cfg.volume; }
                 Percent { label: "Som de rádio"; value <=> Cfg.radio-effect; }
@@ -311,7 +312,6 @@ export component AboutPage inherits Page {
         }
         Section {
             title: "Vozes";
-            if App.voice-credits.length == 0: Help { text: "A lista de créditos das vozes ainda não foi preenchida nesta versão."; }
             for c in App.voice-credits: Txt { text: c; wrap: word-wrap; }
         }
         Section {

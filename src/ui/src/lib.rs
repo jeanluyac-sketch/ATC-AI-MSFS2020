@@ -27,12 +27,18 @@ use slint::{
     ComponentHandle, LogicalSize, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
 };
 
-/// Credits of the voices, one per line, shown in "Sobre"; fill in when the voices are chosen (ADR-0021).
-pub const VOICE_CREDITS: &[&str] = &[];
+/// Credits of the voices, one paragraph each, shown in "Sobre"; same content as `CREDITOS.txt` of `atc-voice`.
+pub const VOICE_CREDITS: &[&str] = &[
+    "Os arquivos de voz são baixados dos lançamentos oficiais do projeto sherpa-onnx, que também converteu os modelos (int8).",
+    "Biblioteca: sherpa-onnx 2.0.4\nOrigem: https://github.com/k2-fsa/sherpa-onnx\nLicença: Apache-2.0. Inclui ONNX Runtime, da Microsoft (https://github.com/microsoft/onnxruntime), licença MIT.",
+    "Fala dos controladores e do copiloto, em inglês e português: Supertonic 2, de Supertone Inc.\nOrigem: https://huggingface.co/Supertone/supertonic-2\nLicença: OpenRAIL (modelo) e MIT (código).",
+    "Reconhecimento da sua fala em inglês: Parakeet TDT 110M, da NVIDIA\nOrigem: https://huggingface.co/nvidia/parakeet-tdt_ctc-110m\nLicença: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/",
+    "Reconhecimento da sua fala em português: STT PT FastConformer Hybrid Large PC, da NVIDIA\nOrigem: https://huggingface.co/nvidia/stt_pt_fastconformer_hybrid_large_pc\nLicença: CC BY-NC 4.0, https://creativecommons.org/licenses/by-nc/4.0/\nAtenção: não pode ser usado para fins comerciais.",
+];
 
-/// Approximate download of the voice files of each language, in MB.
-const VOICE_MB_EN: u32 = 400;
-const VOICE_MB_PT: u32 = 400;
+/// Download of the voice files of each language, in MB; about 119 MB of it serves both.
+const VOICE_MB_EN: u32 = 227;
+const VOICE_MB_PT: u32 = 226;
 
 const FULL: LogicalSize = LogicalSize::new(1180.0, 740.0);
 /// Below this the window shows the compact layout, as in `main.slint`.
