@@ -116,11 +116,11 @@ impl Engine {
     /// Data for `end`, by the priority of doc 05 §7.2.
     pub(crate) fn approach_for<'a>(&self, a: &'a Airport, end: &str) -> Option<&'a RawProcedure> {
         let rank = |p: &RawProcedure| match p.approach_type {
-            Some(4) => 0,         // ILS
-            Some(10 | 1) => 1,    // RNAV, GPS
-            Some(5..=7) => 2, // localizer kinds
-            Some(2 | 8) => 3,     // VOR
-            Some(3 | 9) => 4,     // NDB
+            Some(4) => 0,      // ILS
+            Some(10 | 1) => 1, // RNAV, GPS
+            Some(5..=7) => 2,  // localizer kinds
+            Some(2 | 8) => 3,  // VOR
+            Some(3 | 9) => 4,  // NDB
             _ => 5,
         };
         self.procedures(a, ProcKind::Approach, end)

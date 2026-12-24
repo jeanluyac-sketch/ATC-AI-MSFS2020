@@ -29,6 +29,10 @@ impl Engine {
                 continue;
             }
             let mut memory = self.st.runways.remove(&a.icao).unwrap_or_default();
+            if !w.ac.on_ground && !self.st.arrival_told {
+                // Nobody was told a runway yet, so there is nothing to hold on to.
+                memory = Default::default();
+            }
             a.runway_in_use(Some(&w.ac.env), &mut memory, now);
             self.st.runways.insert(a.icao.clone(), memory);
             let station = a
