@@ -138,7 +138,4 @@ pub trait SimLink {
     fn poll(&mut self, now: f64, out: &mut Vec<SimEvent>);
     fn request_airport(&mut self, icao: &str);
     fn execute(&mut self, cmd: &ApprovedCommand) -> Result<(), String>;
-    fn time_scale(&self) -> f64 {
-        1.0
-    }
 }

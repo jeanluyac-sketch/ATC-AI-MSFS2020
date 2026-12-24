@@ -111,7 +111,7 @@ fn first_failing_rule_wins() {
     let ask =
         |g: &mut Guard, by, v: &GroundedValues, now| g.request(req(by, bad), v, now, &mut yes);
     let mut g = Guard::new(0);
-    g.stop();
+    g.stop(0.0, &mut yes);
     assert_eq!(
         ask(&mut g, RequestedBy::Pm, &paused, 0.0),
         Decision::Denied(Deny::Stopped)
@@ -121,7 +121,7 @@ fn first_failing_rule_wins() {
         ask(&mut g, RequestedBy::Pm, &paused, 0.0),
         Decision::Denied(Deny::OriginNotAllowed)
     );
-    g.set_pm_level(2);
+    g.set_pm_level(2, 0.0, &mut yes);
     assert_eq!(
         ask(&mut g, RequestedBy::Pm, &paused, 0.0),
         Decision::Denied(Deny::ValueNotGrounded)
@@ -166,7 +166,7 @@ fn confirmation_is_single_use_expires_and_dies_with_stop() {
         Decision::Denied(Deny::ConfirmationTimeout)
     );
     let id = propose(&mut g, TUNE, 200.0);
-    g.stop();
+    g.stop(0.0, &mut yes);
     g.release();
     assert_eq!(
         g.confirm(id, &values(), 201.0, &mut yes),
@@ -239,7 +239,7 @@ fn random_sequences_keep_the_invariants() {
             let mut proposed_at = None;
             let d = match r.below(8) {
                 0 => {
-                    g.stop();
+                    g.stop(0.0, &mut yes);
                     proposals.clear();
                     continue;
                 }
@@ -283,7 +283,6 @@ fn random_sequences_keep_the_invariants() {
 }
 
 #[test]
-#[ignore = "BUG: a NaN clock confirms an expired proposal and switches the rate limit off"]
 fn a_nan_clock_fails_closed() {
     let mut g = Guard::new(2);
     let id = propose(&mut g, TUNE, 0.0);
@@ -300,7 +299,6 @@ fn a_nan_clock_fails_closed() {
 }
 
 #[test]
-#[ignore = "BUG: a proposal is accepted at a time before it was made (clock went backwards)"]
 fn a_confirmation_dated_before_the_proposal_is_refused() {
     let mut g = Guard::new(2);
     let id = propose(&mut g, TUNE, 1000.0);
@@ -308,7 +306,6 @@ fn a_confirmation_dated_before_the_proposal_is_refused() {
 }
 
 #[test]
-#[ignore = "BUG: a confirmed swap activates whatever is in standby at confirm time, not what was proposed"]
 fn a_confirmed_swap_activates_the_frequency_the_pilot_saw() {
     let mut g = Guard::new(2);
     let id = propose(&mut g, SimCommand::Swap { com: 1 }, 0.0);
@@ -318,7 +315,6 @@ fn a_confirmed_swap_activates_the_frequency_the_pilot_saw() {
 }
 
 #[test]
-#[ignore = "BUG: proposals dropped by emergency stop or level change leave no audit record"]
 fn dropped_proposals_are_audited() {
     let mut log = vec![];
     let mut audit = |r: &AuditRecord| {
@@ -327,7 +323,7 @@ fn dropped_proposals_are_audited() {
     };
     let mut g = Guard::new(2);
     g.request(req(RequestedBy::Pm, TUNE), &values(), 0.0, &mut audit);
-    g.stop();
+    g.stop(1.0, &mut audit);
     g.expire(1000.0, &mut audit);
     assert!(log.iter().any(|r| r.proposal == Some(1)), "{log:?}");
 }
@@ -448,7 +444,6 @@ fn frames_survive_short_reads_and_mutations() {
 }
 
 #[test]
-#[ignore = "BUG: write_frame accepts a non-finite speed that the other side cannot read"]
 fn whatever_is_written_can_be_read() {
     let msg = VoiceRequest::Speak {
         id: 1,

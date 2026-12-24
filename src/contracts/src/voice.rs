@@ -2,7 +2,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned, ser::Error};
 
 use crate::atc::Lang;
 
@@ -25,6 +25,7 @@ pub enum VoiceRequest {
         id: u64,
         lang: Lang,
         voice: u32,
+        #[serde(serialize_with = "finite")]
         speed: f32,
         text: String,
     },
@@ -52,6 +53,15 @@ pub enum VoiceReply {
         id: Option<u64>,
         message: String,
     },
+}
+
+/// JSON has no NaN or infinity: serde_json would write `null`, which the other side cannot read.
+fn finite<S: Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
+    if v.is_finite() {
+        s.serialize_f32(*v)
+    } else {
+        Err(S::Error::custom("non-finite number"))
+    }
 }
 
 /// Writes and flushes one frame; an oversized one is refused before any byte goes out.

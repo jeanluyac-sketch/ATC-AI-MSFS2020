@@ -114,6 +114,10 @@ pub enum Deny {
     RateLimited,
     InvalidArgument,
     SimPaused,
+    /// Time not finite, or earlier than the proposal.
+    InvalidClock,
+    /// The autonomy level changed while the proposal was pending.
+    LevelChanged,
     AuditUnavailable,
 }
 
@@ -130,6 +134,8 @@ impl Deny {
             Deny::RateLimited => "SEC_RATE_LIMITED",
             Deny::InvalidArgument => "SEC_INVALID_ARGUMENT",
             Deny::SimPaused => "SIM_PAUSED",
+            Deny::InvalidClock => "SEC_INVALID_CLOCK",
+            Deny::LevelChanged => "SEC_LEVEL_CHANGED",
             Deny::AuditUnavailable => "SEC_AUDIT_UNAVAILABLE",
         }
     }
@@ -139,7 +145,8 @@ impl Deny {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AuditRecord {
     pub id: u64,
-    pub t: f64,
+    /// `None` when the clock was not finite, so the record stays readable as JSON.
+    pub t: Option<f64>,
     /// Proposal this decision answers; its id is the audit id of the proposal record.
     pub proposal: Option<u64>,
     /// `None` when the answered proposal no longer exists.
@@ -158,6 +165,9 @@ pub enum AuditOutcome {
 #[derive(Clone, Copy, Debug)]
 struct Pending {
     req: CommandRequest,
+    /// Standby frequency the pilot saw when a swap was proposed.
+    standby: Option<Hz>,
+    made: f64,
     expires: f64,
 }
 
@@ -184,10 +194,10 @@ impl Guard {
         }
     }
 
-    /// Pending proposals were made under the old level, so they are dropped.
-    pub fn set_pm_level(&mut self, level: u8) {
+    /// Pending proposals were made under the old level, so they are dropped and audited.
+    pub fn set_pm_level(&mut self, level: u8, now: f64, audit: Audit) {
+        self.drop_pending(Deny::LevelChanged, now, audit);
         self.pm_level = level;
-        self.pending.clear();
     }
 
     pub fn request(
@@ -200,6 +210,8 @@ impl Guard {
         let pm = req.by == RequestedBy::Pm;
         let denial = if self.stopped {
             Some(Deny::Stopped)
+        } else if !now.is_finite() {
+            Some(Deny::InvalidClock)
         } else if pm && self.pm_level < 2 {
             Some(Deny::OriginNotAllowed)
         } else if pm && !is_grounded(req.cmd, grounded) {
@@ -220,7 +232,15 @@ impl Guard {
             return Decision::Denied(Deny::AuditUnavailable);
         }
         let (id, expires) = (self.last_id, now + CONFIRM_WINDOW_S);
-        self.pending.insert(id, Pending { req, expires });
+        self.pending.insert(
+            id,
+            Pending {
+                req,
+                standby: swap_standby(req.cmd, grounded),
+                made: now,
+                expires,
+            },
+        );
         Decision::NeedsConfirmation { id, expires }
     }
 
@@ -234,7 +254,13 @@ impl Guard {
         now: f64,
         audit: Audit,
     ) -> Decision {
-        let Some(&Pending { req, expires }) = self.pending.get(&id) else {
+        let Some(&Pending {
+            req,
+            standby,
+            made,
+            expires,
+        }) = self.pending.get(&id)
+        else {
             let why = if self.stopped {
                 Deny::Stopped
             } else {
@@ -242,9 +268,11 @@ impl Guard {
             };
             return self.deny(why, Some(id), None, now, audit);
         };
-        let denial = if now > expires {
+        let denial = if !now.is_finite() || now < made {
+            Some(Deny::InvalidClock)
+        } else if now > expires {
             Some(Deny::ConfirmationTimeout)
-        } else if !is_grounded(req.cmd, grounded) {
+        } else if !is_grounded(req.cmd, grounded) || swap_standby(req.cmd, grounded) != standby {
             Some(Deny::ValueNotGrounded)
         } else if self.rate_limited(now) {
             Some(Deny::RateLimited)
@@ -288,10 +316,12 @@ impl Guard {
         expired.into_iter().map(|(id, _)| id).collect()
     }
 
-    /// Emergency stop: refuses everything and forgets pending proposals.
-    pub fn stop(&mut self) {
+    /// Emergency stop: refuses everything, then drops and audits pending proposals.
+    ///
+    /// It takes effect even if the clock or the audit trail fails.
+    pub fn stop(&mut self, now: f64, audit: Audit) {
         self.stopped = true;
-        self.pending.clear();
+        self.drop_pending(Deny::Stopped, now, audit);
     }
 
     pub fn release(&mut self) {
@@ -300,6 +330,12 @@ impl Guard {
 
     pub fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    fn drop_pending(&mut self, why: Deny, now: f64, audit: Audit) {
+        for (id, p) in std::mem::take(&mut self.pending) {
+            self.deny(why, Some(id), Some(p.req), now, audit);
+        }
     }
 
     fn rate_limited(&self, now: f64) -> bool {
@@ -348,7 +384,7 @@ impl Guard {
         self.last_id += 1;
         audit(&AuditRecord {
             id: self.last_id,
-            t: now,
+            t: now.is_finite().then_some(now),
             proposal,
             request,
             pm_level: self.pm_level,
@@ -370,6 +406,14 @@ fn is_grounded(cmd: SimCommand, g: &GroundedValues) -> bool {
             .is_none_or(|r| g.freqs.contains(&r.standby)),
         SimCommand::SetSquawk { code } => g.squawk == Some(code),
         SimCommand::SelectTransmitter { .. } | SimCommand::Ident => true,
+    }
+}
+
+/// Frequency a swap would activate; `None` for any other command.
+fn swap_standby(cmd: SimCommand, g: &GroundedValues) -> Option<Hz> {
+    match cmd {
+        SimCommand::Swap { com } => g.coms.get(&com).map(|r| r.standby),
+        _ => None,
     }
 }
 
@@ -470,7 +514,7 @@ mod tests {
     fn rule_1_emergency_stop() {
         let mut g = Guard::new(2);
         let id = propose(&mut g, 0.0);
-        g.stop();
+        g.stop(1.0, &mut |_| false);
         assert!(g.stopped());
         denied(ask(&mut g, RequestedBy::User, TUNE, 1.0), Deny::Stopped);
         denied(
@@ -496,7 +540,7 @@ mod tests {
         }
         let mut g = Guard::new(2);
         let id = propose(&mut g, 0.0);
-        g.set_pm_level(1);
+        g.set_pm_level(1, 0.5, &mut |_| true);
         denied(
             g.confirm(id, &grounded(), 1.0, &mut |_| true),
             Deny::UnknownRequest,
@@ -680,7 +724,10 @@ mod tests {
         assert_eq!(a.audit_id(), 2);
         g.request(req, &v, 2.0, &mut audit);
         g.reject(3, 2.5, &mut audit);
-        g.stop();
+        g.request(req, &v, 2.6, &mut audit);
+        g.set_pm_level(3, 2.7, &mut audit);
+        g.request(req, &v, 2.8, &mut audit);
+        g.stop(f64::NAN, &mut audit);
         g.request(req, &v, 3.0, &mut audit);
         assert_eq!(
             log,
@@ -689,7 +736,11 @@ mod tests {
                 (2, Some(1), AuditOutcome::Approved),
                 (3, None, AuditOutcome::Proposed),
                 (4, Some(3), AuditOutcome::Denied(Deny::RejectedByPilot)),
-                (5, None, AuditOutcome::Denied(Deny::Stopped)),
+                (5, None, AuditOutcome::Proposed),
+                (6, Some(5), AuditOutcome::Denied(Deny::LevelChanged)),
+                (7, None, AuditOutcome::Proposed),
+                (8, Some(7), AuditOutcome::Denied(Deny::Stopped)),
+                (9, None, AuditOutcome::Denied(Deny::Stopped)),
             ]
         );
     }
