@@ -83,7 +83,7 @@ component Device inherits VerticalLayout {
         head := Btn {
             horizontal-stretch: 1;
             min-width: 0px;
-            text: (root.current == "" ? "Padrão do Windows" : root.current) + (root.open ? "  ▴" : "  ▾");
+            text: (root.current == "" ? "Padrão do Windows" : root.current) + (root.open ? "  ▲" : "  ▼");
             accessible-label: root.label + ": " + self.text;
             clicked => { root.open = !root.open; }
         }
@@ -168,6 +168,7 @@ export component SettingsPage inherits Page {
         VerticalLayout {
             horizontal-stretch: 1;
             preferred-width: 1px;
+            min-width: 0px;
             spacing: T.f(10);
             alignment: start;
             Section {
@@ -212,6 +213,7 @@ export component SettingsPage inherits Page {
         VerticalLayout {
             horizontal-stretch: 1;
             preferred-width: 1px;
+            min-width: 0px;
             spacing: T.f(10);
             alignment: start;
             Section {
