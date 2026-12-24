@@ -135,7 +135,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 
 ## ADR-0014 — Plataforma: C# em .NET 10 LTS, x64, WPF; cliente SimConnect escolhido por teste
 
-- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — **validar no simulador** (teste de viabilidade no início da Fase 1)
+- **Estado:** **substituída pelo ADR-0020 em 2026-12-24.** Antes: aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — **validar no simulador** (teste de viabilidade no início da Fase 1)
 - **Contexto:** o master prompt sugere C#/.NET e WPF/WinUI 3 (seções 3.1 e 14). Fontes: R08 (segunda passada) e R01-Q01. .NET 10 é o LTS atual (suporte até 14-nov-2028); .NET 8 e 9 saíram de suporte em 10-nov-2026. A DLL gerenciada oficial do SimConnect só é documentada para .NET Framework 4.7, com handle de janela; o cliente nativo aceita handle de evento; existe o wrapper SimConnect.NET (MIT, beta).
 - **Alternativas:** UI em WPF, WinUI 3, Avalonia, WinForms ou pilha web (Tauri/Electron); cliente SimConnect pela DLL gerenciada oficial, por P/Invoke no cliente nativo ou pelo SimConnect.NET.
 - **Decisão:** C# em .NET 10 LTS, x64, WPF com MVVM e `Microsoft.Extensions.Hosting`, em processo único (ADR-0012). Todo acesso ao simulador fica atrás de `ISimConnectBridge`. O cliente SimConnect é escolhido por um teste de viabilidade no simulador real no início da Fase 1, comparando as três opções em .NET 10; o vencedor vira emenda a este ADR. WinUI 3 é a segunda opção de UI.
@@ -176,7 +176,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 
 ## ADR-0018 — Persistência: SQLite por `Microsoft.Data.Sqlite`, quatro arquivos isolados, banco operacional reconstruído e não migrado
 
-- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-09) — volume e tempo de extração a medir no simulador
+- **Estado:** **suspensa na v0.1 pelo ADR-0022 (2026-12-24).** Antes: aprovada (arquiteto-chefe, Fase 0, 2026-12-09) — volume e tempo de extração a medir no simulador
 - **Contexto:** o master prompt sugere SQLite (seção 15) e exige separar dado do simulador, dado externo e dado do usuário (6.2, 6.5, 15). Fonte: R09.
 - **Alternativas:** SQLite, DuckDB, LiteDB, SpatiaLite; acesso por `Microsoft.Data.Sqlite` (ADO.NET) ou EF Core; banco único ou arquivos separados.
 - **Decisão:** SQLite (versão mínima 3.51.3, verificada na abertura, por causa de bug de corrupção do WAL documentado da 3.7.0 à 3.51.2) via `Microsoft.Data.Sqlite`, SQL escrito à mão, sem EF Core. Quatro arquivos: `sim_ops.db` (só dado do simulador; só o extrator escreve), `ext_optional.db` (tráfego e cartas externos, desativável), `user_data.db` (preferências, configuração de IA e áudio, perfis regionais do ADR-0011, histórico permanente, confirmações de proveniência) e `session_runtime.db` (temporário por voo). Sem chave estrangeira nem `ATTACH` entre arquivos. O banco operacional não tem migração: esquema novo = reextração, gravada em arquivo de preparação e trocada por renomeação atômica depois de validada. Os outros arquivos migram por scripts numerados com `PRAGMA user_version`.
@@ -196,6 +196,35 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
   5. ADS-B Exchange Community API (US$ 10/mês, chave do usuário) como opção paga.
 - **Justificativa:** tráfego real é exceção expressa do master prompt; fica como tipo separado (`ExternalTrafficTrack`) com proveniência, sem tocar aeroportos, pistas ou frequências (ADR-0001).
 - **Consequências:** sequenciamento e separação do ATC (doc 05) usam tráfego observado; tráfego multiplayer é tratado como não confiável. O External Traffic Provider não referencia o banco operacional (02 §3 regra 4).
+
+## ADR-0020 — Plataforma: Rust, em vez de C#/.NET; Rattle avaliada e recusada
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24, por pedido da executora de priorizar baixo consumo de RAM). Substitui o ADR-0014. O proprietário pode revogar no Pull Request.
+- **Contexto:** o aplicativo roda ao lado do MSFS 2020, que já ocupa a maior parte da memória. A executora pediu baixo consumo de RAM e a avaliação de Rust e da linguagem Rattle, da Anthropic.
+- **Alternativas:** C#/.NET 10 com WPF (ADR-0014); Rust; Rattle; C++.
+- **Decisão:** Rust estável, alvo `x86_64-pc-windows-gnu`, workspace com crates separados (doc 19 §2).
+  - **Rattle recusada.** Segundo o README oficial (github.com/anthropics/rattle, consultado em 2026-12-24), é prévia de pesquisa sem manutenção, desaconselhada para produção, e só gera programas para Linux x86-64 sem glibc. O aplicativo é para Windows e precisa chamar bibliotecas do Windows.
+  - O SimConnect é usado pela biblioteca nativa, carregada em tempo de execução; não há dependência do SDK para compilar.
+- **Justificativa:** não há coletor de lixo nem máquina virtual na memória; o compilador garante a separação dos módulos (o Cargo recusa ciclos) e a regra "só a camada de permissões escreve no simulador" (`ApprovedCommand` sem construtor público), que em C# dependeriam de testes de arquitetura.
+- **Consequências:** o ADR-0012 (processo único, escritor único) continua valendo para o núcleo, com a exceção da voz (ADR-0021); a regra "só `Contracts`" do doc 02 §3 vira o grafo de dependências do doc 19 §2; chamadas ao Windows e ao SimConnect exigem blocos `unsafe`, restritos a módulos marcados. O SDK oficial da Anthropic para Rust está em beta e traz um runtime assíncrono: o adaptador de IA usa HTTPS direto, exceção registrada aqui pelo critério de memória.
+
+## ADR-0022 — Persistência da v0.1: arquivos JSON por aeroporto e por voo, sem SQLite
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24) para a v0.1. Suspende o ADR-0018 até existir a extração mundial (Fase 2), quando o SQLite volta a ser avaliado.
+- **Contexto:** a v0.1 guarda poucos aeroportos (os visitados), configurações e o histórico de cada voo.
+- **Alternativas:** SQLite com quatro arquivos (ADR-0018); arquivos JSON.
+- **Decisão:** pastas separadas, uma por origem: `airports/<ICAO>.json` (só dado do simulador, escrito só pela leitura do Facilities), `settings.json` (usuário), `flights/*.jsonl` (histórico) e `audit.jsonl` (auditoria). Gravação atômica. Esquema diferente ou arquivo ilegível → o aeroporto é lido de novo do simulador; nunca se migra nem se conserta dado do simulador.
+- **Justificativa:** o volume cabe em arquivos pequenos; evita uma biblioteca em C e um cache de banco na memória; a separação física exigida pelos ADR-0001 e ADR-0002 continua, por pasta.
+- **Consequências:** não há consulta entre aeroportos além da lista de referências em memória. Nenhum desses arquivos vai para o repositório.
+
+## ADR-0023 — v0.1 como fatia vertical, com simulador de demonstração embutido
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24), autorizada pela executora ("dê início à programação", "autonomia para fazer tudo"). Altera a ordem do doc 17: em vez de completar uma fase por vez, a v0.1 atravessa as Fases 1 a 6 no mínimo necessário para um voo completo.
+- **Contexto:** o MSFS 2020 não está instalado na máquina de desenvolvimento. Sem uma fonte de voo, nada operacional seria testável até a integração final.
+- **Alternativas:** seguir o roadmap fase a fase; gravar e reproduzir voos reais; simulador de demonstração sintético.
+- **Decisão:** um simulador de demonstração, com aeroportos **fictícios** gerados por código, implementa a mesma interface do SimConnect. Serve de demonstração para o usuário e de base para o teste automático do voo completo, com tempo acelerado. A janela mostra sempre, e com destaque, que se trata de demonstração.
+- **Justificativa:** o ADR-0001 fica preservado: os aeroportos fictícios nunca se misturam aos dados do MSFS (códigos `ZZ..`, só no modo de demonstração).
+- **Consequências:** passar nos testes de demonstração **não** prova a compatibilidade com o MSFS 2020. As validações no simulador real dos docs 03, 05, 06 e 07 continuam abertas e são pré-requisito para chamar a v0.1 de utilizável com o MSFS.
 
 ## Decisões pendentes (ainda sem ADR)
 
