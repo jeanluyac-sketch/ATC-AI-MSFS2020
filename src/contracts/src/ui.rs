@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::atc::{LogLine, Phase, Profile, Station};
+use crate::atc::{Lang, LogLine, Origin, Phase, Profile, Station};
 use crate::geo::{LatLon, Xy};
 use crate::guard::SimCommand;
 use crate::sim::{FlightPlan, FlightRules, Hz};
@@ -36,6 +36,67 @@ pub struct UiModel {
     pub pm_level: u8,
     pub stopped: bool,
     pub plan: FlightPlan,
+    /// Session clock, in seconds: the same as `LogLine::t` and `Proposal::expires`.
+    pub now: f64,
+    pub assigned_squawk: Option<u16>,
+    /// Names of the audio devices, refreshed by `UiCommand::RefreshDevices`.
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+    /// Answer to `UiCommand::CapturePtt`; back to `None` when a capture starts or is cancelled.
+    pub captured: Option<(PttKind, PttBinding)>,
+    pub has_api_key: bool,
+    pub memory: MemoryUse,
+}
+
+impl Default for UiModel {
+    fn default() -> Self {
+        Self {
+            conn: Conn::Idle,
+            demo: false,
+            time_scale: 1.0,
+            callsign: String::new(),
+            aircraft: None,
+            airport: None,
+            phase: Phase::Initializing,
+            radios: vec![],
+            transmitter: None,
+            active: None,
+            expected: None,
+            strips: vec![],
+            cues: vec![],
+            log: vec![],
+            map: None,
+            overlay: MapOverlay::default(),
+            proposals: vec![],
+            alerts: vec![],
+            voice: VoiceStatus::default(),
+            ai: AiStatus::default(),
+            pm_level: Settings::default().pm_level,
+            stopped: false,
+            plan: FlightPlan {
+                rules: None,
+                origin: None,
+                destination: None,
+                cruise_ft: None,
+                waypoints: vec![],
+                source: Origin::User,
+            },
+            now: 0.0,
+            assigned_squawk: None,
+            inputs: vec![],
+            outputs: vec![],
+            captured: None,
+            has_api_key: false,
+            memory: MemoryUse::default(),
+        }
+    }
+}
+
+/// Private memory in MB; `voice_mb` is `None` while the voice process is closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryUse {
+    pub app_mb: f32,
+    pub voice_mb: Option<f32>,
 }
 
 /// Simulator connection.
@@ -66,10 +127,15 @@ pub struct AircraftSummary {
     pub dest_bearing_mag: Option<f64>,
 }
 
-/// Voice process state.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Voice process state, for the language of the chosen profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VoiceStatus {
-    /// Not running; starts on demand.
+    /// The voice files are not on this computer.
+    NotInstalled,
+    /// Percent downloaded.
+    Downloading(u8),
+    /// Installed and not running; starts on demand.
+    #[default]
     Idle,
     Loading,
     Ready,
@@ -80,8 +146,9 @@ pub enum VoiceStatus {
 }
 
 /// Optional AI state.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AiStatus {
+    #[default]
     Off,
     Ready,
     Thinking,
@@ -205,7 +272,13 @@ pub struct MapOverlay {
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
     PttDown(PttKind),
-    PttUp,
+    PttUp(PttKind),
+    /// Take the next key or joystick button pressed after every one is released; Esc never counts.
+    CapturePtt(PttKind),
+    CancelCapture,
+    RefreshDevices,
+    /// Download the voice files of a language.
+    InstallVoice(Lang),
     SendText {
         kind: PttKind,
         text: String,
