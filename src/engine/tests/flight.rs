@@ -4,8 +4,8 @@ mod common;
 
 use atc_airport::Resolution;
 use atc_airport::ResolveCtx;
-use atc_contracts::atc::Phase;
-use atc_engine::{Alert, Output};
+use atc_contracts::atc::{Phase, Profile};
+use atc_engine::{Alert, EngineConfig, Output};
 use common::Bench;
 
 const LIMIT_S: f64 = 4000.0;
@@ -64,7 +64,10 @@ fn check(b: &Bench, outs: &[Output]) {
 }
 
 fn fly(seed: u64) -> Bench {
-    let mut b = Bench::new(seed);
+    finish(Bench::new(seed))
+}
+
+fn finish(mut b: Bench) -> Bench {
     while !b.engine.view().ended {
         assert!(b.now < LIMIT_S, "never parked\n{}", b.text());
         let outs = b.step();
@@ -99,4 +102,20 @@ fn the_same_flight_twice_is_identical() {
     let (a, b) = (fly(1), fly(1));
     assert_eq!(a.text(), b.text());
     assert_eq!(format!("{:?}", a.all), format!("{:?}", b.all));
+}
+
+#[test]
+fn the_other_phraseology_profiles_reach_the_stand_too() {
+    for profile in [Profile::DeceaPt, Profile::FaaEn] {
+        let cfg = EngineConfig {
+            profile,
+            ..EngineConfig::default()
+        };
+        let b = finish(Bench::with(0, cfg, true));
+        if let Ok(dir) = std::env::var("ATC_TRANSCRIPTS") {
+            std::fs::write(format!("{dir}/flight_{profile:?}.txt"), b.text()).unwrap();
+        }
+        let bad = |o: &Output| matches!(o, Output::ReadbackBad(_));
+        assert!(!b.all.iter().any(bad), "{}", b.text());
+    }
 }

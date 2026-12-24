@@ -224,3 +224,16 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::time_to_descend;
+
+    #[test]
+    fn the_descent_starts_three_to_one_plus_ten_miles() {
+        // 6,000 ft to lose: 20 NM plus 10.
+        assert!(!time_to_descend(9000.0, 3000, 30.1));
+        assert!(time_to_descend(9000.0, 3000, 29.9));
+        assert!(!time_to_descend(3050.0, 3000, 1.0));
+    }
+}

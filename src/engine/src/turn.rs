@@ -291,6 +291,9 @@ impl Engine {
         {
             self.st.info_reported = true;
         }
+        // Any reply settles an instruction that needs no readback; it is in force already.
+        let soft = |x: &mut Pending| !x.hard && x.station.id == s.id;
+        self.st.pending.take_if(soft);
         match self.verdict(s, p) {
             Some(v) => {
                 self.settle(w, v, out);

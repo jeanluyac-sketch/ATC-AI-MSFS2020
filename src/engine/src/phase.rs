@@ -152,6 +152,7 @@ impl Engine {
         let dep = self.near(w).map(|a| a.icao.clone());
         let st = &mut self.st;
         st.takeoff_cleared = false;
+        st.line_up_cleared = false;
         st.land_cleared = false;
         st.landed = false;
         st.told_continue = false;
@@ -163,6 +164,10 @@ impl Engine {
         st.taxi_done = false;
         st.exit_told = false;
         st.dep = dep;
+        if st.active.is_none() {
+            // Whoever was to be called on the ground no longer matters.
+            st.handoff = None;
+        }
         out.push(Output::Route(None));
         self.set_phase(w, Phase::InitialClimb, out);
     }
@@ -229,12 +234,14 @@ impl Engine {
             P::LinedUp if ac.gs_kt > ROLL_KT => Some(P::TakeoffRoll),
             P::LinedUp | P::RejectedTakeoff if !on_runway => {
                 self.st.takeoff_cleared = false;
+                self.st.line_up_cleared = false;
                 self.st.ready = false;
                 self.st.taxi_done = false;
                 Some(P::TaxiOut)
             }
             P::TakeoffRoll if ac.gs_kt < self.st.roll_peak_kt - 15.0 => {
                 self.st.takeoff_cleared = false;
+                self.st.line_up_cleared = false;
                 self.st.ready = false;
                 Some(P::RejectedTakeoff)
             }

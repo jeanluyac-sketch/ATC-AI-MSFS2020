@@ -415,7 +415,10 @@ impl Engine {
                 }
                 st.resume_taxi = true;
             }
-            Action::LineUp { runway } => st.monitor.clear_runway(&runway),
+            Action::LineUp { runway } => {
+                st.monitor.clear_runway(&runway);
+                st.line_up_cleared = true;
+            }
             Action::Takeoff { runway, .. } | Action::VfrTakeoff { runway, .. } => {
                 st.monitor.clear_runway(&runway);
                 st.takeoff_cleared = true;
@@ -522,6 +525,7 @@ impl Engine {
                 self.drop_pending();
                 self.st.active = None;
                 self.st.handoff = None;
+                self.st.radar_contact = None;
                 self.st.lost = true;
                 self.st.away_since = None;
                 out.push(Output::Alert(Alert::LostComm));

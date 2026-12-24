@@ -22,6 +22,7 @@ pub struct Bench {
     pub radios: Radios,
     pub plan: FlightPlan,
     pub traffic: Vec<TrafficTarget>,
+    simulated: Vec<TrafficTarget>,
     /// Added to the simulator's own traffic.
     pub extra: Vec<TrafficTarget>,
     pub connected: bool,
@@ -53,6 +54,7 @@ impl Bench {
             radios: Radios::default(),
             plan: atc_airport::synthetic::plan(),
             traffic: vec![],
+            simulated: vec![],
             extra: vec![],
             connected: false,
             now: 0.0,
@@ -104,7 +106,7 @@ impl Bench {
                         .pin(ends.into_iter().flatten().cloned().collect());
                     self.plan = p;
                 }
-                SimEvent::Traffic(t) => self.traffic = t,
+                SimEvent::Traffic(t) => self.simulated = t,
                 SimEvent::AirportList(refs) => {
                     for r in &refs {
                         self.sim.request_airport(&r.icao);
@@ -119,13 +121,13 @@ impl Bench {
                 _ => {}
             }
         }
+        self.traffic.clone_from(&self.simulated);
         self.traffic.extend(self.extra.iter().cloned());
     }
 
     /// One step; returns what the engine produced in it.
     pub fn step(&mut self) -> Vec<Output> {
         self.now += DT;
-        self.traffic.retain(|t| !self.extra.contains(t));
         self.read_sim();
         if self.ac.is_none() {
             return vec![];

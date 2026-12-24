@@ -392,7 +392,11 @@ impl Engine {
             }
             P::HoldingShort | P::LinedUp if !tower => self.hand(w, s, Role::Tower),
             P::HoldingShort | P::LinedUp if st.ready && !st.takeoff_cleared => {
-                say(self.departure(w)?)
+                match self.departure(w)? {
+                    // Already on its way onto the runway.
+                    Action::LineUp { .. } if st.line_up_cleared => None,
+                    action => say(action),
+                }
             }
             P::RunwayExit if tower => {
                 let stuck = w.ac.gs_kt < 2.0 && self.time(w) - st.phase_since > 20.0;
