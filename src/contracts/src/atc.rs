@@ -337,11 +337,13 @@ impl Action {
                 runway,
                 initial_alt_ft,
                 squawk,
+                dep_freq,
                 ..
             } => {
                 let mut items = vec![Item::Limit(limit.clone())];
                 items.extend(runway.clone().map(Item::Runway));
                 items.extend([Item::Altitude(*initial_alt_ft), Item::Squawk(*squawk)]);
+                items.extend(dep_freq.map(Item::Frequency));
                 items
             }
             Action::Pushback { .. } => vec![Item::Clearance(ClearanceVerb::Pushback)],
@@ -377,7 +379,9 @@ impl Action {
                 items.extend(alt_ft.map(Item::Altitude));
                 items
             }
-            Action::Climb { alt_ft } | Action::Descend { alt_ft, .. } => {
+            Action::Climb { alt_ft }
+            | Action::Descend { alt_ft, .. }
+            | Action::CheckAltitude { alt_ft } => {
                 vec![Item::Altitude(*alt_ft)]
             }
             Action::Heading { mag, .. } => vec![Item::Heading(*mag)],
@@ -405,7 +409,6 @@ impl Action {
             | Action::Roger
             | Action::RadioCheck
             | Action::Unable { .. }
-            | Action::CheckAltitude { .. }
             | Action::OffRoute
             | Action::AckEmergency { .. } => vec![],
         }
@@ -570,6 +573,7 @@ mod tests {
                     I::Runway(r()),
                     I::Altitude(5000),
                     I::Squawk(4271),
+                    I::Frequency(119_100_000),
                 ],
                 true,
             ),
@@ -759,7 +763,11 @@ mod tests {
                 vec![I::Frequency(121_900_000)],
                 false,
             ),
-            (A::CheckAltitude { alt_ft: 5000 }, vec![], false),
+            (
+                A::CheckAltitude { alt_ft: 5000 },
+                vec![I::Altitude(5000)],
+                false,
+            ),
             (A::OffRoute, vec![], false),
             (
                 A::AckEmergency {

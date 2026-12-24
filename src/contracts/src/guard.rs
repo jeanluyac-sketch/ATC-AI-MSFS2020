@@ -224,9 +224,16 @@ impl Guard {
         Decision::NeedsConfirmation { id, expires }
     }
 
-    /// The pilot accepted proposal `id`; when rate limited it stays pending and can be confirmed again.
-    // shortcut: the radio state is the one seen at request time, take GroundedValues here if a radio can fail or Swap can go stale within 30 s.
-    pub fn confirm(&mut self, id: u64, now: f64, audit: Audit) -> Decision {
+    /// The pilot accepted proposal `id`, checked again against the values of this moment.
+    ///
+    /// When rate limited or paused it stays pending and can be confirmed again.
+    pub fn confirm(
+        &mut self,
+        id: u64,
+        grounded: &GroundedValues,
+        now: f64,
+        audit: Audit,
+    ) -> Decision {
         let Some(&Pending { req, expires }) = self.pending.get(&id) else {
             let why = if self.stopped {
                 Deny::Stopped
@@ -235,14 +242,21 @@ impl Guard {
             };
             return self.deny(why, Some(id), None, now, audit);
         };
-        if now > expires {
+        let denial = if now > expires {
+            Some(Deny::ConfirmationTimeout)
+        } else if !is_grounded(req.cmd, grounded) {
+            Some(Deny::ValueNotGrounded)
+        } else if self.rate_limited(now) {
+            Some(Deny::RateLimited)
+        } else {
+            validate(req.cmd, grounded).err()
+        };
+        if !matches!(denial, Some(Deny::RateLimited | Deny::SimPaused)) {
             self.pending.remove(&id);
-            return self.deny(Deny::ConfirmationTimeout, Some(id), Some(req), now, audit);
         }
-        if self.rate_limited(now) {
-            return self.deny(Deny::RateLimited, Some(id), Some(req), now, audit);
+        if let Some(why) = denial {
+            return self.deny(why, Some(id), Some(req), now, audit);
         }
-        self.pending.remove(&id);
         self.approve(req, Some(id), now, audit)
     }
 
@@ -459,9 +473,15 @@ mod tests {
         g.stop();
         assert!(g.stopped());
         denied(ask(&mut g, RequestedBy::User, TUNE, 1.0), Deny::Stopped);
-        denied(g.confirm(id, 1.0, &mut |_| true), Deny::Stopped);
+        denied(
+            g.confirm(id, &grounded(), 1.0, &mut |_| true),
+            Deny::Stopped,
+        );
         g.release();
-        denied(g.confirm(id, 1.0, &mut |_| true), Deny::UnknownRequest);
+        denied(
+            g.confirm(id, &grounded(), 1.0, &mut |_| true),
+            Deny::UnknownRequest,
+        );
         approved(ask(&mut g, RequestedBy::User, TUNE, 1.0), TUNE);
     }
 
@@ -477,7 +497,10 @@ mod tests {
         let mut g = Guard::new(2);
         let id = propose(&mut g, 0.0);
         g.set_pm_level(1);
-        denied(g.confirm(id, 1.0, &mut |_| true), Deny::UnknownRequest);
+        denied(
+            g.confirm(id, &grounded(), 1.0, &mut |_| true),
+            Deny::UnknownRequest,
+        );
     }
 
     #[test]
@@ -506,22 +529,59 @@ mod tests {
     fn rule_5_confirmation() {
         let mut g = Guard::new(2);
         let id = propose(&mut g, 0.0);
-        approved(g.confirm(id, 30.0, &mut |_| true), TUNE);
-        denied(g.confirm(id, 40.0, &mut |_| true), Deny::UnknownRequest);
+        approved(g.confirm(id, &grounded(), 30.0, &mut |_| true), TUNE);
+        denied(
+            g.confirm(id, &grounded(), 40.0, &mut |_| true),
+            Deny::UnknownRequest,
+        );
 
         let id = propose(&mut g, 100.0);
         denied(
-            g.confirm(id, 130.1, &mut |_| true),
+            g.confirm(id, &grounded(), 130.1, &mut |_| true),
             Deny::ConfirmationTimeout,
         );
 
         let id = propose(&mut g, 200.0);
         g.reject(id, 201.0, &mut |_| true);
-        denied(g.confirm(id, 202.0, &mut |_| true), Deny::UnknownRequest);
+        denied(
+            g.confirm(id, &grounded(), 202.0, &mut |_| true),
+            Deny::UnknownRequest,
+        );
 
         let id = propose(&mut g, 300.0);
         assert!(g.expire(330.0, &mut |_| true).is_empty());
         assert_eq!(g.expire(330.1, &mut |_| true), [id]);
+    }
+
+    #[test]
+    fn confirmation_uses_current_values() {
+        let mut g = Guard::new(2);
+        let mut confirm_with = |v: GroundedValues| {
+            let id = propose(&mut g, 0.0);
+            let first = g.confirm(id, &v, 1.0, &mut |_| true);
+            (first, g.confirm(id, &grounded(), 1.0, &mut |_| true))
+        };
+
+        let (first, retry) = confirm_with(GroundedValues {
+            freqs: BTreeSet::new(),
+            ..grounded()
+        });
+        denied(first, Deny::ValueNotGrounded);
+        denied(retry, Deny::UnknownRequest);
+
+        let (first, retry) = confirm_with(GroundedValues {
+            coms: BTreeMap::new(),
+            ..grounded()
+        });
+        denied(first, Deny::InvalidArgument);
+        denied(retry, Deny::UnknownRequest);
+
+        let (first, retry) = confirm_with(GroundedValues {
+            paused: true,
+            ..grounded()
+        });
+        denied(first, Deny::SimPaused);
+        approved(retry, TUNE);
     }
 
     #[test]
@@ -530,8 +590,11 @@ mod tests {
         let id = propose(&mut g, 0.0);
         approved(ask(&mut g, RequestedBy::User, TUNE, 1.0), TUNE);
         denied(ask(&mut g, RequestedBy::User, TUNE, 2.9), Deny::RateLimited);
-        denied(g.confirm(id, 2.9, &mut |_| true), Deny::RateLimited);
-        approved(g.confirm(id, 3.0, &mut |_| true), TUNE);
+        denied(
+            g.confirm(id, &grounded(), 2.9, &mut |_| true),
+            Deny::RateLimited,
+        );
+        approved(g.confirm(id, &grounded(), 3.0, &mut |_| true), TUNE);
     }
 
     #[test]
@@ -589,7 +652,10 @@ mod tests {
             );
         }
         let id = propose(&mut g, 0.0);
-        denied(g.confirm(id, 1.0, &mut |_| false), Deny::AuditUnavailable);
+        denied(
+            g.confirm(id, &grounded(), 1.0, &mut |_| false),
+            Deny::AuditUnavailable,
+        );
         // A command that never ran does not consume the rate limit.
         approved(ask(&mut g, RequestedBy::User, TUNE, 1.0), TUNE);
     }
@@ -608,7 +674,7 @@ mod tests {
         };
         let v = grounded();
         g.request(req, &v, 0.0, &mut audit);
-        let Decision::Approved(a) = g.confirm(1, 1.0, &mut audit) else {
+        let Decision::Approved(a) = g.confirm(1, &v, 1.0, &mut audit) else {
             panic!("not approved")
         };
         assert_eq!(a.audit_id(), 2);

@@ -26,8 +26,8 @@ atc-sim = { path = "src/sim" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 libloading = "0.9.1"
-# Each crate that uses it declares its own features.
-windows = "0.101.0"
+# Same version as cpal, to avoid building it twice; each crate that uses it declares its own features.
+windows = "0.62.2"
 cpal = "0.18.2"
 # native-tls (Schannel) avoids ring and aws-lc; the agent must select TlsProvider::NativeTls explicitly.
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
