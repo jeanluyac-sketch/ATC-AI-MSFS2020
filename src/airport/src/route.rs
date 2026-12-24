@@ -243,11 +243,10 @@ impl Airport {
                     && e.kind != PathKind::Runway
                     && runway.is_some_and(|r| e.runways.contains(&r))
             }) {
-                nodes.extend(
-                    [e.a, e.b]
-                        .into_iter()
-                        .filter(|&n| !end.runway.contains(self.graph.nodes[n].pos, 0.0)),
-                );
+                nodes.extend([e.a, e.b].into_iter().filter(|&n| {
+                    let p = self.graph.nodes[n].pos;
+                    !end.runway.touches(p, p)
+                }));
             }
             nodes.sort_unstable();
             nodes.dedup();
@@ -281,13 +280,21 @@ impl Airport {
 
     /// Ties a loose position to the graph: the stand it is on, else the closest path within reach.
     fn snap(&self, p: Xy) -> Option<Origin> {
-        if let Some(s) = self.stand_at(p).filter(|s| s.linked) {
+        let on = self.runways.iter().position(|r| r.contains(p, 0.0));
+        // The way to the graph may not touch a runway the aircraft is not on.
+        let free = |q: Xy| {
+            self.runways
+                .iter()
+                .enumerate()
+                .all(|(i, r)| on == Some(i) || r.clip(p, q, 0.0, 0.0).is_none())
+        };
+        if let Some(s) = self.stand_at(p).filter(|s| s.linked && free(s.pos)) {
             return Some(Origin {
                 pos: p,
                 ..self.stand_origin(s)
             });
         }
-        let (i, q, d) = self
+        let (i, q, _) = self
             .graph
             .edges
             .iter()
@@ -298,9 +305,10 @@ impl Airport {
                 let q = closest(p, a, b).0;
                 (i, q, dist(p, q))
             })
+            .filter(|&(_, q, d)| d <= SNAP_M && free(q))
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
         let e = &self.graph.edges[i];
-        (d <= SNAP_M).then(|| Origin {
+        Some(Origin {
             pos: p,
             starts: [e.a, e.b]
                 .map(|node| Start {
@@ -309,9 +317,7 @@ impl Airport {
                     from: q,
                 })
                 .to_vec(),
-            on: self
-                .on_runway(p, 0.0)
-                .and_then(|r| self.runways.iter().position(|x| x.id == r.id)),
+            on,
         })
     }
 
@@ -324,7 +330,9 @@ impl Airport {
         e.runways
             .iter()
             .copied()
-            .filter(|&r| e.kind == PathKind::Runway || self.runways[r].touches(s.from, to))
+            .filter(|&r| {
+                e.kind == PathKind::Runway || self.runways[r].clip(s.from, to, 0.0, 0.0).is_some()
+            })
             .collect()
     }
 
@@ -338,15 +346,21 @@ impl Airport {
         is_target: impl Fn(usize) -> bool,
     ) -> Option<Found> {
         let g = &self.graph;
-        let n_edges = g.edges.len();
-        let ok = |r: &usize| allowed[*r] || origin.on == Some(*r);
-        // State: edge * 2 + (arrived at b); the last ones are the starts.
-        let base = n_edges * 2;
+        // The runway the aircraft starts on is free until it first leaves it.
+        let on_it = |runways: &[usize]| origin.on.is_some_and(|r| runways.contains(&r));
+        let ok = |runways: &[usize], leaving: bool| {
+            runways
+                .iter()
+                .all(|&r| allowed[r] || (leaving && origin.on == Some(r)))
+        };
+        // State: edge * 4 + (arrived at b) * 2 + (still on the starting runway); then the starts.
+        let base = g.edges.len() * 4;
         let mut cost = vec![u64::MAX; base + origin.starts.len()];
         let mut prev = vec![usize::MAX; base + origin.starts.len()];
         let mut heap = BinaryHeap::new();
         for (i, s) in origin.starts.iter().enumerate() {
-            if self.start_runways(s).iter().all(ok) {
+            let runways = self.start_runways(s);
+            if ok(&runways, on_it(&runways)) {
                 let c = mm(dist(s.from, g.nodes[s.node].pos));
                 cost[base + i] = c;
                 heap.push(Reverse((c, base + i)));
@@ -356,18 +370,19 @@ impl Airport {
             if c > cost[state] {
                 continue;
             }
-            let (node, came, dir_from) = if state >= base {
+            let (node, came, dir_from, leaving) = if state >= base {
                 let s = origin.starts[state - base];
-                (s.node, s.edge, s.from)
+                (s.node, s.edge, s.from, on_it(&self.start_runways(&s)))
             } else {
-                let e = &g.edges[state / 2];
-                let node = if state % 2 == 1 { e.b } else { e.a };
-                (node, Some(state / 2), g.nodes[e.other(node)].pos)
+                let e = &g.edges[state / 4];
+                let node = if state & 2 != 0 { e.b } else { e.a };
+                let from = g.nodes[e.other(node)].pos;
+                (node, Some(state / 4), from, state & 1 != 0)
             };
             if is_target(node) {
                 let (mut edges, mut at) = (vec![], state);
                 while at < base {
-                    edges.push(at / 2);
+                    edges.push(at / 4);
                     at = prev[at];
                 }
                 edges.reverse();
@@ -386,7 +401,7 @@ impl Airport {
                 let heavy = weight
                     .zip(e.weight_lb)
                     .is_some_and(|(w, max)| w > f64::from(max));
-                if !e.routable || heavy || Some(next) == came || !e.runways.iter().all(ok) {
+                if !e.routable || heavy || Some(next) == came || !ok(&e.runways, leaving) {
                     continue;
                 }
                 let to = e.other(node);
@@ -399,7 +414,8 @@ impl Airport {
                     .abs()
                 });
                 let total = c + mm(edge_cost(e, came_edge, turn));
-                let s = next * 2 + usize::from(to == e.b);
+                let still = leaving && origin.on.is_some_and(|r| e.runways.contains(&r));
+                let s = next * 4 + usize::from(to == e.b) * 2 + usize::from(still);
                 if total < cost[s] {
                     cost[s] = total;
                     prev[s] = state;

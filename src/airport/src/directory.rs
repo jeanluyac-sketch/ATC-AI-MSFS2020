@@ -97,6 +97,7 @@ pub enum Confidence {
 pub enum UnknownReason {
     RadioNotReceiving,
     FrequencyInvalid,
+    /// Also when the only one in range is not the one the simulator identifies.
     NoStationInRange,
     /// No airport data loaded yet.
     NoData,
@@ -109,7 +110,7 @@ pub enum Resolution {
         confidence: Confidence,
         score: i32,
     },
-    /// Nobody answers; best candidate first. A single one means too little evidence.
+    /// Nobody answers; at least two candidates, best first.
     Ambiguous(Vec<Station>),
     Unknown(UnknownReason),
 }
@@ -177,6 +178,17 @@ impl Airports {
         self.refs
             .iter()
             .min_by(|a, b| distance_nm(a.pos, pos).total_cmp(&distance_nm(b.pos, pos)))
+    }
+
+    /// BIAS convention proved by the loaded airports, for `Airport::build`; `None` if they differ.
+    pub fn convention(&self) -> Option<u8> {
+        let mut proved = self
+            .loaded
+            .iter()
+            .filter(|a| !a.calibration.from_prior)
+            .filter_map(|a| a.calibration.hypothesis);
+        let first = proved.next()?;
+        proved.all(|h| h == first).then_some(first)
     }
 
     /// Loaded airport whose surface holds `pos`.
@@ -286,23 +298,28 @@ impl Airports {
         };
         let closest = distance_nm(first.pos, ctx.pos).max(1.0);
         let enroute = self.zone(ctx.pos, ctx.alt_msl_ft, ctx.on_ground).zone == Zone::Enroute;
-        let sector = self
-            .center(ctx.pos, ctx.alt_msl_ft, ctx.expected)
-            .map(|s| &s.id);
+        let center = |current| self.center(ctx.pos, ctx.alt_msl_ft, current);
+        let keeps_sector =
+            center(ctx.expected).is_some_and(|s| ctx.expected == Some(s.id.as_str()));
+        let sector_nm = center(None).map_or(0.0, |s| distance_nm(s.pos, ctx.pos));
+        let ident = |s: &Station| {
+            let ident = radio.sim_ident.as_deref()?;
+            ident_matches(ident, s)
+        };
+        let kind = |s: &Station| {
+            let kind = radio.sim_type.as_deref()?;
+            type_matches(kind, s.role)
+        };
 
         let mut scored: Vec<(i32, &Station)> = near
             .iter()
             .map(|&s| {
                 let expected = ctx.expected == Some(s.id.as_str());
                 let mut score = 0;
-                if radio
-                    .sim_ident
-                    .as_deref()
-                    .is_some_and(|i| ident_matches(i, s))
-                {
+                if ident(s) == Some(true) {
                     score += 40;
                 }
-                if radio.sim_type.as_deref().and_then(sim_role) == Some(s.role) {
+                if kind(s) == Some(true) {
                     score += 20;
                 }
                 if expected {
@@ -316,8 +333,13 @@ impl Airports {
                 if s.role == Role::Center {
                     // The simulator never identifies a Center, so its own zone rule stands in for
                     // the 60 points of sim_ident and sim_type. `expected` keeps it on the air while
-                    // the aircraft crosses into or out of a terminal zone.
-                    let ok = sector == Some(&s.id) && (enroute || expected);
+                    // the aircraft crosses into or out of a terminal zone. Without an expected one,
+                    // sectors closer than the hysteresis are equally good.
+                    let ok = if keeps_sector {
+                        expected
+                    } else {
+                        enroute && distance_nm(s.pos, ctx.pos) <= sector_nm + SECTOR_HYSTERESIS_NM
+                    };
                     score += if ok { 60 } else { -30 };
                 }
                 if unsure {
@@ -337,11 +359,15 @@ impl Airports {
             };
         }
         let (score, best) = scored[0];
-        if score >= ACCEPT_SCORE
-            && scored
-                .get(1)
-                .is_none_or(|second| score - second.0 >= ACCEPT_MARGIN)
-        {
+        let accepted = match scored.get(1) {
+            // Alone in range: enough unless the simulator says it is someone else.
+            None if ident(best) == Some(false) || kind(best) == Some(false) => {
+                return Resolution::Unknown(UnknownReason::NoStationInRange);
+            }
+            None => true,
+            Some(second) => score >= ACCEPT_SCORE && score - second.0 >= ACCEPT_MARGIN,
+        };
+        if accepted {
             return Resolution::Resolved {
                 station: best.clone(),
                 confidence: if score >= 80 {
@@ -368,15 +394,16 @@ fn range_nm(s: &Station, alt_msl_ft: f64) -> f64 {
     (1.23 * (alt_msl_ft.max(50.0).sqrt() + s.elev_ft.max(50.0).sqrt())).min(cap)
 }
 
-fn ident_matches(ident: &str, s: &Station) -> bool {
+/// `None` when the simulator gives no identification.
+fn ident_matches(ident: &str, s: &Station) -> Option<bool> {
     let ident = ident.trim().to_lowercase();
-    !ident.is_empty()
-        && (ident == s.airport.to_lowercase() || s.name.to_lowercase().contains(&ident))
+    (!ident.is_empty())
+        .then(|| ident == s.airport.to_lowercase() || s.name.to_lowercase().contains(&ident))
 }
 
-/// `COM ACTIVE FREQ TYPE`.
-fn sim_role(kind: &str) -> Option<Role> {
-    Some(match kind.trim().to_uppercase().as_str() {
+/// Does `COM ACTIVE FREQ TYPE` name this role? `None` when it says nothing usable.
+fn type_matches(kind: &str, role: Role) -> Option<bool> {
+    let named = match kind.trim().to_uppercase().as_str() {
         "GND" => Role::Ground,
         "TWR" => Role::Tower,
         "CLR" => Role::Clearance,
@@ -388,7 +415,9 @@ fn sim_role(kind: &str) -> Option<Role> {
         "CTAF" => Role::Ctaf,
         "FSS" => Role::Fss,
         _ => return None,
-    })
+    };
+    // Apron is our reading of the name; the simulator calls it Ground.
+    Some(named == role || (named == Role::Ground && role == Role::Apron))
 }
 
 fn fits(role: Role, phase: Phase) -> bool {

@@ -57,9 +57,9 @@ fn single_station_confirmed_by_the_simulator() {
     let here = ctx(synthetic::alpha().pos, 300.0, Phase::Parked);
     let r = all.resolve(&radio(121_900_000, Some("ZZAA"), Some("GND")), &here);
     assert_eq!(id(&r), Some("ZZAA:GROUND:121900000"));
-    // Without the simulator's word the evidence is short of the document's threshold.
+    // Alone in range it needs no word from the simulator.
     let r = all.resolve(&radio(121_900_000, None, None), &here);
-    assert!(matches!(&r, Resolution::Ambiguous(c) if c.len() == 1));
+    assert_eq!(id(&r), Some("ZZAA:GROUND:121900000"));
     let picked = ResolveCtx {
         choice: Some("ZZAA:GROUND:121900000"),
         ..here
@@ -118,24 +118,22 @@ fn nobody_answers() {
 }
 
 #[test]
-fn center_answers_in_its_sector_en_route_or_when_expected() {
+fn center_alone_on_its_frequency_answers_anywhere_in_range() {
     let all = airports();
     let start = synthetic::alpha().pos;
     let center = radio(132_450_000, None, None);
     let name = "ZZAA:CENTER:132450000";
     let cruise = ctx(offset(start, 60.0, 48.0), 9000.0, Phase::Enroute);
     assert_eq!(id(&all.resolve(&center, &cruise)), Some(name));
-    // Inside the terminal zone only if the engine expects it.
+    // Also inside the terminal zone: nobody else is on this frequency.
     let climbing = ctx(offset(start, 60.0, 30.0), 9000.0, Phase::Enroute);
-    assert_eq!(id(&all.resolve(&center, &climbing)), None);
+    assert_eq!(id(&all.resolve(&center, &climbing)), Some(name));
     let expected = ResolveCtx {
         expected: Some(name),
         ..climbing
     };
     assert_eq!(id(&all.resolve(&center, &expected)), Some(name));
-    // The other sector stays silent; past the middle the current one lasts 10 NM more.
-    let other = radio(134_125_000, None, None);
-    assert_eq!(id(&all.resolve(&other, &cruise)), None);
+    // Past the middle the current sector lasts 10 NM more.
     let past = offset(start, 60.0, 58.0);
     let sector = |current| all.center(past, 9000.0, current).unwrap().airport.clone();
     assert_eq!(sector(Some(name)), "ZZAA");

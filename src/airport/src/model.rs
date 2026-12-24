@@ -5,12 +5,21 @@ use atc_contracts::geo::{LatLon, LocalFrame, Xy, diff180, norm360};
 use atc_contracts::raw::{RawAirport, RawProcedure, RawRunway};
 use atc_contracts::ui::{MapEdge, MapModel, MapRunway, MapStand};
 
-use crate::calibration::{Calibration, CalibrationStatus, HeadingRef, calibrate};
+use crate::calibration::{Calibration, HeadingRef, calibrate};
 use crate::directory::stations;
 use crate::geom::{along, dist, dist_to_segment, dot, right, sub, unit};
 use crate::graph::{Graph, GraphLevel, PathKind, QualityReport};
 
 const START_RUNWAY: i32 = 1;
+/// A path through the very end of the runway is on it; 1 cm covers rounding.
+const TOUCH_MARGIN_M: f64 = 1.01;
+/// Farther than this from the reference point the data is wrong.
+const MAX_OFFSET_M: f64 = 20_000.0;
+
+/// False also for coordinates that are not finite.
+pub(crate) fn near_reference(p: Xy) -> bool {
+    p.x.hypot(p.y) <= MAX_OFFSET_M
+}
 
 #[derive(Clone, Debug)]
 pub struct Airport {
@@ -151,15 +160,18 @@ impl Runway {
         a.abs() <= self.length_m / 2.0 && side.abs() <= self.width_m / 2.0 + margin_m
     }
 
-    /// Does the segment enter the runway rectangle?
-    pub(crate) fn touches(&self, a: Xy, b: Xy) -> bool {
+    /// Part of the segment, as fractions of its length, inside the rectangle grown by the margins.
+    pub(crate) fn clip(&self, a: Xy, b: Xy, along_m: f64, side_m: f64) -> Option<(f64, f64)> {
         let ((a0, a1), (b0, b1)) = (self.axis(a), self.axis(b));
         let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-        for (from, to, half) in [(a0, b0, self.length_m / 2.0), (a1, b1, self.width_m / 2.0)] {
+        for (from, to, half) in [
+            (a0, b0, self.length_m / 2.0 + along_m),
+            (a1, b1, self.width_m / 2.0 + side_m),
+        ] {
             let d = to - from;
             if d == 0.0 {
                 if from.abs() > half {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -167,7 +179,20 @@ impl Runway {
             lo = lo.max(t0.min(t1));
             hi = hi.min(t0.max(t1));
         }
-        lo <= hi
+        (lo <= hi).then_some((lo, hi))
+    }
+
+    /// Does a path between these points need a clearance for the runway?
+    pub(crate) fn touches(&self, a: Xy, b: Xy) -> bool {
+        self.clip(a, b, TOUCH_MARGIN_M, TOUCH_MARGIN_M).is_some()
+    }
+
+    /// Position and size are numbers an airport can have.
+    fn usable(&self) -> bool {
+        near_reference(self.center)
+            && self.heading_true.is_finite()
+            && (0.0..=MAX_OFFSET_M).contains(&self.length_m)
+            && (0.0..=MAX_OFFSET_M).contains(&self.width_m)
     }
 }
 
@@ -209,33 +234,29 @@ fn mag_to_true(mag: f64, magvar: f64) -> f64 {
 }
 
 impl Airport {
-    /// `parked_at` is where the user aircraft stands still; it only breaks a calibration tie.
-    pub fn build(raw: &RawAirport, parked_at: Option<LatLon>) -> Airport {
+    /// `prior` is the BIAS convention already proved at another airport (`Airports::convention`);
+    /// it only settles an ambiguous calibration.
+    pub fn build(raw: &RawAirport, prior: Option<u8>) -> Airport {
         let frame = LocalFrame::new(raw.pos);
-        let parked = parked_at.map(|p| frame.to_local(p));
-        let read = |correction_deg: f64| {
-            let runways: Vec<Runway> = raw
-                .runways
+        let read = |correction_deg: f64| -> Vec<Runway> {
+            raw.runways
                 .iter()
                 .enumerate()
                 .map(|(i, r)| Runway::new(i, r, correction_deg, &frame, raw))
-                .collect();
-            let calibration = calibrate(raw, &runways, parked);
-            (runways, calibration)
+                .filter(Runway::usable)
+                .collect()
         };
-        let (mut runways, mut calibration) = read(0.0);
-        // RUNWAY.HEADING is not documented as true or magnetic: true wins whenever it fits.
-        if calibration.status == CalibrationStatus::Failed && raw.magvar != 0.0 {
-            let (corrected, second) = read(mag_to_true(0.0, raw.magvar));
-            if second.status == CalibrationStatus::Approved {
-                runways = corrected;
-                calibration = Calibration {
-                    heading_ref: HeadingRef::Magnetic,
-                    ..second
-                };
-            }
-        }
-        let (graph, stands, report) = Graph::build(raw, &runways, &calibration);
+        // RUNWAY.HEADING is not documented as true or magnetic, so both readings are tried.
+        let as_true = read(0.0);
+        let corrected = (raw.magvar.is_finite() && raw.magvar != 0.0)
+            .then(|| read(mag_to_true(0.0, raw.magvar)));
+        let calibration = calibrate(raw, &as_true, corrected.as_deref(), prior);
+        let runways = match (calibration.heading_ref, corrected) {
+            (HeadingRef::Magnetic, Some(corrected)) => corrected,
+            _ => as_true,
+        };
+        let (graph, stands, mut report) = Graph::build(raw, &runways, &calibration);
+        report.discarded_runways = raw.runways.len() - runways.len();
         Airport {
             icao: raw.icao.clone(),
             name: raw.name.clone(),

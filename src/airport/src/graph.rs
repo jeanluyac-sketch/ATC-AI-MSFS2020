@@ -7,7 +7,7 @@ use atc_contracts::raw::{RawAirport, RawPath};
 
 use crate::calibration::{Calibration, CalibrationStatus, apply};
 use crate::geom::{along, dist, sub};
-use crate::model::{Runway, Stand, stand_name};
+use crate::model::{Runway, Stand, near_reference, stand_name};
 
 /// Longest believable path between a stand and its taxi point.
 const MAX_PARKING_PATH_M: f64 = 150.0;
@@ -124,6 +124,10 @@ pub struct QualityReport {
     pub incomplete_sections: Vec<&'static str>,
     /// Connected groups of routable paths.
     pub components: usize,
+    /// Rows with a position that is not finite or lies over 20 km from the reference point.
+    pub discarded_points: usize,
+    pub discarded_stands: usize,
+    pub discarded_runways: usize,
     pub dropped_paths: usize,
     pub swapped_paths: usize,
     pub suspect_widths: usize,
@@ -177,7 +181,15 @@ impl Graph {
         };
 
         let mut nodes = Vec::with_capacity(raw.points.len() + raw.parkings.len());
+        // Raw row to node; rows without a believable position get none.
+        let mut point_node = Vec::with_capacity(raw.points.len());
         for p in &raw.points {
+            let pos = apply(h, p.bias_x, p.bias_z);
+            if !near_reference(pos) {
+                point_node.push(None);
+                report.discarded_points += 1;
+                continue;
+            }
             let kind = match p.kind {
                 2 | 4 | 5 | 6 => NodeKind::Hold,
                 0 | 1 => NodeKind::Point,
@@ -186,10 +198,8 @@ impl Graph {
                     NodeKind::Point
                 }
             };
-            nodes.push(Node {
-                pos: apply(h, p.bias_x, p.bias_z),
-                kind,
-            });
+            point_node.push(Some(nodes.len()));
+            nodes.push(Node { pos, kind });
         }
         let mut count = BTreeMap::new();
         for k in &raw.parkings {
@@ -198,9 +208,20 @@ impl Graph {
                 .or_insert(0) += 1;
         }
         let mut stands = Vec::with_capacity(raw.parkings.len());
-        for (i, k) in raw.parkings.iter().enumerate() {
+        let mut stand_node = Vec::with_capacity(raw.parkings.len());
+        for k in &raw.parkings {
             let name = stand_name(k.name, k.suffix, k.number);
             let pos = apply(h, k.bias_x, k.bias_z);
+            if !near_reference(pos) {
+                stand_node.push(None);
+                report.discarded_stands += 1;
+                continue;
+            }
+            stand_node.push(Some(nodes.len()));
+            nodes.push(Node {
+                pos,
+                kind: NodeKind::Stand(stands.len()),
+            });
             stands.push(Stand {
                 unique: count[&name] == 1,
                 name,
@@ -208,12 +229,8 @@ impl Graph {
                 heading_true: k.heading,
                 radius_m: k.radius_m,
                 kind: k.kind,
-                node: nodes.len(),
+                node: nodes.len() - 1,
                 linked: false,
-            });
-            nodes.push(Node {
-                pos,
-                kind: NodeKind::Stand(i),
             });
         }
         report.duplicate_stands = count
@@ -229,7 +246,7 @@ impl Graph {
             ..Graph::default()
         };
         for path in &raw.paths {
-            graph.add_edge(raw, path, runways, &mut report);
+            graph.add_edge(raw, path, runways, (&point_node, &stand_node), &mut report);
         }
         for s in &mut stands {
             s.linked = graph.adjacent[s.node]
@@ -257,14 +274,14 @@ impl Graph {
         raw: &RawAirport,
         path: &RawPath,
         runways: &[Runway],
+        node_of: (&[Option<usize>], &[Option<usize>]),
         report: &mut QualityReport,
     ) {
         let kind = PathKind::from_raw(path.kind);
-        let points = raw.points.len();
-        let point = |i: u32| Some(i as usize).filter(|&i| i < points);
+        let lookup = |list: &[Option<usize>], i: u32| list.get(i as usize).copied().flatten();
+        let point = |i: u32| lookup(node_of.0, i);
         let ends = if kind == PathKind::Parking {
-            let stand =
-                |i: u32| Some(points + i as usize).filter(|&n| n < points + raw.parkings.len());
+            let stand = |i: u32| lookup(node_of.1, i);
             let near = |&(a, b): &(usize, usize)| {
                 dist(self.nodes[a].pos, self.nodes[b].pos) <= MAX_PARKING_PATH_M
             };

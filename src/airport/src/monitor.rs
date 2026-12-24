@@ -89,9 +89,15 @@ struct TrackedHold {
 #[derive(Clone, Debug)]
 struct Inside {
     runway: String,
-    since: f64,
+    inside_s: f64,
     entered: bool,
     incursion: bool,
+}
+
+impl TrackedHold {
+    fn rearm(&mut self) {
+        (self.approached, self.reached, self.crossed) = (false, false, false);
+    }
 }
 
 impl TaxiMonitor {
@@ -173,38 +179,57 @@ impl TaxiMonitor {
             return vec![];
         }
         let mut events = Vec::new();
-        let last = match self.last {
+        // Where the segment that ends here starts, and how long it took.
+        let (last, dt) = match self.last {
             Some((t, _)) if ac.t == t && !self.paused => return vec![],
             Some((t, q))
                 if !self.paused && (0.0..=GAP_S).contains(&(ac.t - t)) && dist(p, q) <= JUMP_M =>
             {
-                q
+                (q, ac.t - t)
             }
-            None => p,
-            Some(_) => {
-                self.relocalize(p);
+            None => (p, 0.0),
+            Some((_, q)) => {
+                self.relocalize(airport, p, dist(p, q) > JUMP_M);
                 events.push(TaxiEvent::Relocalized);
-                p
+                (p, 0.0)
             }
         };
         self.last = Some((ac.t, p));
         self.paused = false;
         self.check_holds(last, p, ac, &mut events);
-        self.check_runways(airport, p, ac.t, &mut events);
+        self.check_runways(airport, last, p, dt, &mut events);
         self.check_route(airport, p, ac, &mut events);
         events
     }
 
-    fn relocalize(&mut self, p: Xy) {
-        self.inside.clear();
+    /// A pause or a gap in the samples only stops the timers; a jump also forgets what was
+    /// reported and uses up the clearance of a runway left behind.
+    fn relocalize(&mut self, airport: &Airport, p: Xy, jumped: bool) {
         self.still_since = None;
+        if let Some(r) = &mut self.route {
+            r.off_since = None;
+            r.last_off = None;
+        }
+        if !jumped {
+            return;
+        }
+        let (stay, left): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.inside).into_iter().partition(|i| {
+                airport
+                    .runways
+                    .iter()
+                    .any(|r| r.id == i.runway && r.contains(p, RUNWAY_MARGIN_M))
+            });
+        self.inside = stay;
+        for i in left {
+            self.revoke_runway(&i.runway);
+        }
         self.stop_reported = false;
         if let Some(r) = &mut self.route {
             for h in &mut r.holds {
-                (h.approached, h.reached, h.crossed) = (false, false, false);
+                h.rearm();
             }
             r.joined = false;
-            r.off_since = None;
             r.off_reported = false;
             let (progress, offset, _) = project(&r.route, p, 0.0, f64::INFINITY);
             if offset <= JUMP_M {
@@ -217,13 +242,20 @@ impl TaxiMonitor {
         let Some(route) = &mut self.route else {
             return;
         };
-        for h in route.holds.iter_mut().filter(|h| !h.crossed) {
+        for h in &mut route.holds {
             let runway = h.point.runway.clone();
             let cleared = self.cleared.iter().any(|c| same_runway(c, &runway));
             // Distance still to go to the line; negative past it.
             let to_go = |q: Xy| dot(sub(h.point.pos, q), h.point.dir);
             let aside = |q: Xy| dot(sub(q, h.point.pos), right(h.point.dir)).abs();
             let (before, now) = (to_go(last), to_go(p));
+            if h.crossed {
+                // Backed up behind the line: the next crossing counts again.
+                if now > LINE_TOLERANCE_M && aside(p) <= h.point.half_width_m {
+                    h.rearm();
+                }
+                continue;
+            }
             if before > -LINE_TOLERANCE_M && now <= -LINE_TOLERANCE_M {
                 // By segment, so a low sample rate cannot jump over the line.
                 let k = (before + LINE_TOLERANCE_M) / (before - now);
@@ -246,38 +278,39 @@ impl TaxiMonitor {
         }
     }
 
-    fn check_runways(&mut self, airport: &Airport, p: Xy, t: f64, events: &mut Vec<TaxiEvent>) {
-        // Every runway under the aircraft: where two intersect it is on both.
-        let on: Vec<&str> = airport
-            .runways
-            .iter()
-            .filter(|r| r.contains(p, RUNWAY_MARGIN_M))
-            .map(|r| r.id.as_str())
-            .collect();
-        let (stay, left): (Vec<_>, Vec<_>) = std::mem::take(&mut self.inside)
-            .into_iter()
-            .partition(|i| on.contains(&i.runway.as_str()));
-        self.inside = stay;
-        for i in left {
-            self.revoke_runway(&i.runway);
-            if i.entered {
-                events.push(TaxiEvent::RunwayExited { runway: i.runway });
-            }
-        }
-        for id in &on {
-            if !self.inside.iter().any(|i| i.runway == *id) {
-                self.inside.push(Inside {
-                    runway: id.to_string(),
-                    since: t,
+    /// Adds up the time inside each runway by segment, so the result does not depend on where
+    /// the samples fall.
+    fn check_runways(
+        &mut self,
+        airport: &Airport,
+        last: Xy,
+        p: Xy,
+        dt: f64,
+        events: &mut Vec<TaxiEvent>,
+    ) {
+        // Runways under the segment and whether the aircraft is still there at its end. Where two
+        // intersect it is on both.
+        let mut on: Vec<(&str, bool)> = Vec::new();
+        for r in &airport.runways {
+            let Some((from, to)) = r.clip(last, p, 0.0, RUNWAY_MARGIN_M) else {
+                continue;
+            };
+            on.push((&r.id, to >= 1.0));
+            let inside_s = (to - from) * dt;
+            match self.inside.iter_mut().find(|i| i.runway == r.id) {
+                Some(i) => i.inside_s += inside_s,
+                None => self.inside.push(Inside {
+                    runway: r.id.clone(),
+                    inside_s,
                     entered: false,
                     incursion: false,
-                });
+                }),
             }
         }
         // Rolling on a cleared runway through an intersection is not an incursion on the other.
-        let cleared = on.iter().any(|id| self.is_cleared(id));
+        let cleared = on.iter().any(|(id, _)| self.is_cleared(id));
         for i in &mut self.inside {
-            if t - i.since < ON_RUNWAY_S {
+            if i.inside_s < ON_RUNWAY_S {
                 continue;
             }
             if !i.entered {
@@ -286,11 +319,21 @@ impl TaxiMonitor {
                     runway: i.runway.clone(),
                 });
             }
-            if !cleared && !i.incursion {
+            if !cleared && !i.incursion && on.iter().any(|(id, _)| *id == i.runway) {
                 i.incursion = true;
                 events.push(TaxiEvent::Incursion {
                     runway: i.runway.clone(),
                 });
+            }
+        }
+        let (stay, left): (Vec<_>, Vec<_>) = std::mem::take(&mut self.inside)
+            .into_iter()
+            .partition(|i| on.contains(&(i.runway.as_str(), true)));
+        self.inside = stay;
+        for i in left {
+            self.revoke_runway(&i.runway);
+            if i.entered {
+                events.push(TaxiEvent::RunwayExited { runway: i.runway });
             }
         }
     }

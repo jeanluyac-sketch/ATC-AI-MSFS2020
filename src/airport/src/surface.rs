@@ -49,8 +49,8 @@ pub struct NearHold {
 pub struct RunwayMemory {
     airport: String,
     current: Option<String>,
-    /// Better candidate and since when.
-    candidate: Option<(String, f64)>,
+    /// Since when another end has been better, whichever it was.
+    worse_since: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,11 +204,8 @@ impl Airport {
             .and_then(|c| ends.iter().find(|e| e.2 == c).copied());
         let chosen = match current {
             Some(c) if c.2 != best.2 => {
-                let since = match &memory.candidate {
-                    Some((name, since)) if name == best.2 => *since,
-                    _ => now,
-                };
-                memory.candidate = Some((best.2.clone(), since));
+                let since = memory.worse_since.filter(|&s| s <= now).unwrap_or(now);
+                memory.worse_since = Some(since);
                 if now - since >= RUNWAY_CHANGE_S {
                     best
                 } else {
@@ -219,7 +216,7 @@ impl Airport {
             _ => best,
         };
         if chosen.2 == best.2 {
-            memory.candidate = None;
+            memory.worse_since = None;
         }
         memory.current = Some(chosen.2.clone());
         let parts = wind.map(|w| components(chosen.1, w));

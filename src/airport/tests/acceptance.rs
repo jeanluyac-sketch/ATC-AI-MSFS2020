@@ -248,10 +248,9 @@ fn through_reference(h: u8, heading: f64) -> (Mini, Xy) {
 fn a_runway_through_the_reference_is_ambiguous_or_right_never_wrong() {
     for h in 1..=8u8 {
         for heading in [0.0, 37.0, 45.0, 90.0, 135.0, 180.0, 271.0] {
-            let (m, stand) = through_reference(h, heading);
-            let parked = LocalFrame::new(m.raw.pos).to_latlon(stand);
-            for parked in [None, Some(parked)] {
-                let c = Airport::build(&m.raw, parked).calibration;
+            let (m, _) = through_reference(h, heading);
+            for prior in [None, Some(h)] {
+                let c = Airport::build(&m.raw, prior).calibration;
                 match c.status {
                     CalibrationStatus::Approved => {
                         assert_eq!(c.hypothesis, Some(h), "H{h} heading {heading}")
@@ -265,17 +264,21 @@ fn a_runway_through_the_reference_is_ambiguous_or_right_never_wrong() {
 }
 
 #[test]
-#[ignore = "BUG: an aircraft parked off any stand, near the mirror of one, approves the wrong hypothesis"]
-fn parking_away_from_the_stands_never_approves_a_wrong_hypothesis() {
-    let (m, stand) = through_reference(1, 90.0);
-    // Mirrored across the runway: a spot the data does not call a stand.
-    let parked = LocalFrame::new(m.raw.pos).to_latlon(xy(stand.x, -stand.y));
-    let c = Airport::build(&m.raw, Some(parked)).calibration;
-    assert!(
-        c.hypothesis.is_none_or(|h| h == 1),
-        "approved H{:?}",
-        c.hypothesis
-    );
+fn a_convention_from_elsewhere_settles_only_a_tie_it_belongs_to() {
+    let (m, _) = through_reference(1, 90.0);
+    let with = |raw: &RawAirport, prior| Airport::build(raw, prior).calibration;
+    let c = with(&m.raw, Some(1));
+    assert_eq!((c.hypothesis, c.from_prior), (Some(1), true));
+    // An east-west runway excludes the swapped axes.
+    for other in [5, 6, 7, 8, 0, 99] {
+        assert_eq!(
+            with(&m.raw, Some(other)).status,
+            CalibrationStatus::Ambiguous
+        );
+    }
+    // A clear result stands.
+    let c = with(&synthetic::bravo(), Some(1));
+    assert_eq!((c.hypothesis, c.from_prior), (Some(6), false));
 }
 
 /// The simulator gives runway and start headings as magnetic numbers.
@@ -303,7 +306,6 @@ fn magnetic_runway_headings_are_recognised() {
 }
 
 #[test]
-#[ignore = "BUG: with magnetic headings the true-heading reading can fit a mirrored hypothesis and is approved"]
 fn magnetic_heading_never_approves_a_mirrored_airport() {
     // True 005, variation 10 east, runway due north of the reference: the raw 355 is its mirror image.
     let mut m = Mini::new(1);
@@ -563,7 +565,6 @@ fn random_routes_keep_every_property() {
 }
 
 #[test]
-#[ignore = "BUG: an aircraft that starts on a runway is routed back across it without permission"]
 fn leaving_a_runway_does_not_allow_crossing_it_again() {
     let mut m = Mini::new(1);
     m.runway(xy(800.0, 200.0), 90.0, 9, 1000.0, 45.0);
@@ -590,7 +591,6 @@ fn leaving_a_runway_does_not_allow_crossing_it_again() {
 }
 
 #[test]
-#[ignore = "BUG: the first leg from a loose position to the graph crosses a narrow runway unchecked"]
 fn joining_the_graph_never_crosses_a_runway() {
     let mut m = Mini::new(1);
     m.runway(xy(800.0, 200.0), 90.0, 9, 1000.0, 18.0);
@@ -616,7 +616,6 @@ fn joining_the_graph_never_crosses_a_runway() {
 }
 
 #[test]
-#[ignore = "BUG: a taxiway crossing through the runway end node is not seen as a crossing"]
 fn crossing_through_the_runway_end_node_needs_permission() {
     let mut unchecked = vec![];
     for (length, beyond) in [(1000.0, 0.0), (1234.5, 0.0), (2000.0, 0.0), (1000.0, 1.0)] {
@@ -678,7 +677,7 @@ fn routes_from_loose_positions_off_the_runways_keep_every_property() {
 
 /// Calls every public query; only a panic fails.
 fn exercise(raw: &RawAirport) {
-    let a = Airport::build(raw, Some(raw.pos));
+    let a = Airport::build(raw, Some(1));
     let _ = a.map();
     let mut memory = RunwayMemory::default();
     let env = Environment {
@@ -922,7 +921,6 @@ fn with_stray_point(x: f64) -> Airport {
 }
 
 #[test]
-#[ignore = "BUG: an infinite or enormous taxi point overflows the route cost (panic in debug, wraps in release)"]
 fn an_infinite_point_does_not_panic_the_router() {
     for x in [f64::INFINITY, 1e300, 1e17] {
         let a = with_stray_point(x);
@@ -935,7 +933,6 @@ fn an_infinite_point_does_not_panic_the_router() {
 }
 
 #[test]
-#[ignore = "BUG: a NaN taxi point stays in the graph, costs nothing and ends up inside routes"]
 fn a_nan_point_never_enters_a_route() {
     let mut raw = synthetic::alpha();
     let at = |raw: &RawAirport, x: f64, y: f64| {
@@ -1230,7 +1227,6 @@ fn a_teleport_relocalises_without_a_crossing_alarm() {
 }
 
 #[test]
-#[ignore = "BUG: unpausing forgets the runway state and reports entry and incursion again"]
 fn a_pause_does_not_repeat_runway_events() {
     let a = Airport::build(&synthetic::alpha(), None);
     let on = xy(0.0, 600.0);
@@ -1251,7 +1247,6 @@ fn a_pause_does_not_repeat_runway_events() {
 }
 
 #[test]
-#[ignore = "BUG: above about 40 kt an uncleared crossing is reported or not depending on the sample phase"]
 fn a_fast_crossing_is_seen_at_every_sample_rate() {
     let a = Airport::build(&synthetic::alpha(), None);
     let path = [xy(0.0, 500.0), xy(0.0, 700.0)];
@@ -1272,7 +1267,6 @@ fn a_fast_crossing_is_seen_at_every_sample_rate() {
 }
 
 #[test]
-#[ignore = "BUG: after backing up behind the holding line a second uncleared crossing is silent"]
 fn reversing_behind_the_line_arms_it_again() {
     let a = Airport::build(&synthetic::alpha(), None);
     let route = crossing_route(&a);
@@ -1290,7 +1284,6 @@ fn reversing_behind_the_line_arms_it_again() {
 }
 
 #[test]
-#[ignore = "BUG: a runway clearance survives a teleport off the runway"]
 fn a_teleport_off_the_runway_uses_up_the_clearance() {
     let a = Airport::build(&synthetic::alpha(), None);
     let mut run = Run::new(&a);
@@ -1436,7 +1429,8 @@ fn the_user_choice_holds_only_while_the_station_is_a_candidate() {
     assert_eq!(who(&got), Some("ZZXB"));
     assert_eq!(who(&pick(121_000_000, origin())), None);
     // West of ZZXA, ZZXB is out of reach.
-    assert_eq!(who(&pick(HZ, offset(origin(), 270.0, 25.0))), None);
+    // and ZZXA is then the only one left.
+    assert_eq!(who(&pick(HZ, offset(origin(), 270.0, 25.0))), Some("ZZXA"));
 }
 
 #[test]
@@ -1452,7 +1446,7 @@ fn radio_off_range_limits_and_band() {
                 },
             )
         };
-        assert!(matches!(at(cap - 0.05), Resolution::Ambiguous(_)), "{kind}");
+        assert_eq!(who(&at(cap - 0.05)), Some("ZZXA"), "{kind}");
         assert_eq!(
             at(cap + 0.05),
             Resolution::Unknown(UnknownReason::NoStationInRange),
@@ -1470,7 +1464,7 @@ fn radio_off_range_limits_and_band() {
             },
         )
     };
-    assert!(matches!(low(20.9), Resolution::Ambiguous(_)));
+    assert_eq!(who(&low(20.9)), Some("ZZXA"));
     assert_eq!(
         low(21.1),
         Resolution::Unknown(UnknownReason::NoStationInRange)
@@ -1520,7 +1514,6 @@ fn a_center_answers_only_in_its_sector() {
 }
 
 #[test]
-#[ignore = "BUG: two centres on one frequency at nearly the same distance: the nearer one is picked silently"]
 fn two_centres_about_as_far_are_ambiguous() {
     let w = world(vec![single("ZZXA", 10, 0.0), single("ZZXB", 10, 100.0)]);
     let c = ResolveCtx {
@@ -1592,7 +1585,6 @@ fn calm_and_missing_wind_use_length_ils_and_number() {
 }
 
 #[test]
-#[ignore = "BUG: while the best end alternates between two, a runway with tailwind is kept for ever"]
 fn a_tailwind_runway_is_left_even_if_the_best_end_alternates() {
     let a = Airport::build(&synthetic::alpha(), None);
     let mut m = RunwayMemory::default();
@@ -1603,4 +1595,109 @@ fn a_tailwind_runway_is_left_even_if_the_best_end_alternates() {
         end = in_use(&a, &mut m, Some(wind(from, 15.0)), f64::from(minute) * 60.0);
     }
     assert_ne!(end, "09");
+}
+
+// ---------------------------------------------------------------- 7. rules settled after the attacks
+
+#[test]
+fn an_uncontested_station_answers_unless_the_simulator_names_another() {
+    let w = world(vec![single("ZZXA", 6, 0.0)]);
+    let here = ctx(origin(), None);
+    let medium = |ident, kind| {
+        matches!(
+            w.resolve(&tuned(ident, kind), &here),
+            Resolution::Resolved {
+                confidence: Confidence::Medium,
+                ..
+            }
+        )
+    };
+    assert!(medium(None, None));
+    assert!(medium(Some("ZZXA"), None));
+    assert!(medium(Some(" "), Some("???")));
+    for (ident, kind) in [
+        (Some("ZZXB"), None),
+        (Some("ZZXB"), Some("TWR")),
+        (None, Some("GND")),
+        (Some("ZZXA"), Some("GND")),
+    ] {
+        assert_eq!(
+            w.resolve(&tuned(ident, kind), &here),
+            Resolution::Unknown(UnknownReason::NoStationInRange),
+            "{ident:?} {kind:?}"
+        );
+    }
+}
+
+#[test]
+fn the_expected_centre_wins_over_one_about_as_far() {
+    let w = world(vec![single("ZZXA", 10, 0.0), single("ZZXB", 10, 100.0)]);
+    for icao in ["ZZXA", "ZZXB"] {
+        let id = format!("{icao}:CENTER:{HZ}");
+        let c = ResolveCtx {
+            alt_msl_ft: 30_000.0,
+            phase: Phase::Enroute,
+            ..ctx(offset(origin(), 90.0, 49.9), Some(&id))
+        };
+        assert_eq!(who(&w.resolve(&radio(HZ), &c)), Some(icao));
+    }
+}
+
+#[test]
+fn a_connector_that_ends_on_the_threshold_still_reaches_the_runway() {
+    for from in [xy(0.0, 300.0), xy(-100.0, 200.0)] {
+        let mut m = Mini::new(1);
+        m.runway(xy(500.0, 200.0), 90.0, 9, 1000.0, 45.0);
+        let (west, east) = (m.point(1, xy(0.0, 200.0)), m.point(1, xy(1000.0, 200.0)));
+        m.on_runway(west, east, 9);
+        let n = m.point(1, from);
+        m.path(1, n, west, "A");
+        // Away from the runway.
+        let apron = m.point(1, xy(from.x, 400.0));
+        m.path(1, apron, n, "B");
+        m.stand(1, apron, xy(from.x, 460.0));
+        let a = Airport::build(&m.raw, None);
+        let r = a
+            .plan_taxi(&request(
+                from_stand("1"),
+                TaxiTarget::Runway("09".into()),
+                &[],
+            ))
+            .unwrap();
+        assert_eq!(*r.points.last().unwrap(), from);
+        assert!(r.crossings.is_empty() && r.degraded);
+    }
+}
+
+#[test]
+fn rows_without_a_believable_position_are_counted_and_left_out() {
+    let mut raw = synthetic::alpha();
+    raw.points[7].bias_x = f64::NAN;
+    raw.points[20].bias_z = 20_001.0;
+    raw.parkings[1].bias_x = f64::INFINITY;
+    raw.runways[1].pos.lat = f64::NAN;
+    // 09/27 alone is symmetric, hence the prior.
+    let a = Airport::build(&raw, Some(1));
+    let r = &a.report;
+    assert_eq!(
+        (r.discarded_points, r.discarded_stands, r.discarded_runways),
+        (2, 1, 1)
+    );
+    assert_eq!((a.runways.len(), a.stands.len()), (1, 7));
+    for (i, s) in a.stands.iter().enumerate() {
+        assert_eq!(a.graph.nodes[s.node].kind, NodeKind::Stand(i));
+        assert_eq!(a.graph.nodes[s.node].pos, s.pos);
+    }
+}
+
+#[test]
+fn a_convention_is_shared_only_when_the_airports_agree() {
+    let alpha = Airport::build(&synthetic::alpha(), None);
+    let pos = alpha.pos;
+    let mut all = Airports::default();
+    assert_eq!(all.convention(), None);
+    all.insert(alpha, pos);
+    assert_eq!(all.convention(), Some(1));
+    all.insert(Airport::build(&synthetic::bravo(), None), pos);
+    assert_eq!(all.convention(), None);
 }

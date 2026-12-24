@@ -30,7 +30,7 @@ fn calibration_finds_each_convention() {
 
 /// A runway through the reference point and along an axis looks the same in several conventions.
 #[test]
-fn symmetric_runway_is_ambiguous_until_a_stand_settles_it() {
+fn symmetric_runway_is_ambiguous_until_another_airport_settles_it() {
     let mut raw = synthetic::alpha();
     raw.runways.truncate(1);
     raw.starts.clear();
@@ -47,12 +47,7 @@ fn symmetric_runway_is_ambiguous_until_a_stand_settles_it() {
     assert_eq!(a.graph.level, GraphLevel::Uncertain);
     assert!(a.stands.is_empty() && a.graph.nodes.is_empty());
 
-    let k = &raw.parkings[0];
-    let stand = a.frame.to_latlon(atc_contracts::geo::Xy {
-        x: k.bias_x,
-        y: k.bias_z,
-    });
-    let a = Airport::build(&raw, Some(stand));
+    let a = Airport::build(&raw, Some(1));
     assert_eq!(a.calibration.hypothesis, Some(1));
 }
 
