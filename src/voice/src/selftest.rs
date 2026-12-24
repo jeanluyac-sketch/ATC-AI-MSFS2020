@@ -135,28 +135,27 @@ mod tests {
     }
 
     /// The language only reaches the model through a JSON string, which it could silently ignore.
+    /// Durations do not depend on the random noise; the expected ones come from the official
+    /// `sherpa-onnx-offline-tts --lang=pt` and `--lang=en`, same voice, speed and steps.
     #[test]
     #[ignore = "needs voice models"]
     fn the_synthesiser_obeys_the_language() {
         let mut e = engine();
-        let phrases = [
-            PHRASES[1].1,
-            "curva à esquerda proa dois uno zero desça para três mil e quinhentos pés",
-            "solicita autorização de plano de voo com informação charlie",
-        ];
-        let mut scores = [0.0, 0.0];
-        for phrase in phrases {
-            let mut audio = Vec::new();
-            for (i, lang) in [Lang::Pt, Lang::En].into_iter().enumerate() {
+        for (phrase, pt, en) in [
+            (PHRASES[1].1, 5.364, 5.115),
+            (
+                "torre papa tango romeo echo bravo pronto para decolagem pista zero nove",
+                5.682,
+                5.445,
+            ),
+        ] {
+            for (lang, official) in [(Lang::Pt, pt), (Lang::En, en), (Lang::Pt, pt)] {
                 let (pcm, rate, _) = e.speak(lang, 0, 1.0, phrase).unwrap();
                 let (text, _) = e.transcribe(Lang::Pt, &[], rate, &pcm).unwrap();
-                scores[i] += likeness(phrase, &text) / phrases.len() as f32;
-                println!("{lang:?} {:.2} s: {text}", pcm.len() as f32 / rate as f32);
-                audio.push(pcm);
+                let seconds = pcm.len() as f32 / rate as f32;
+                println!("{lang:?} {seconds:.3} s: {text}");
+                assert!((seconds - official).abs() < 0.002, "{seconds} {official}");
             }
-            assert_ne!(audio[0].len(), audio[1].len());
         }
-        println!("understood: pt {:.2}, en {:.2}", scores[0], scores[1]);
-        assert!(scores[0] > scores[1] + 0.2);
     }
 }
