@@ -226,6 +226,25 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** o ADR-0001 fica preservado: os aeroportos fictícios nunca se misturam aos dados do MSFS (códigos `ZZ..`, só no modo de demonstração).
 - **Consequências:** passar nos testes de demonstração **não** prova a compatibilidade com o MSFS 2020. As validações no simulador real dos docs 03, 05, 06 e 07 continuam abertas e são pré-requisito para chamar a v0.1 de utilizável com o MSFS.
 
+## ADR-0024 — Janela: Slint com renderizador por software
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24). O uso da licença gratuita da Slint fica sujeito à concordância do proprietário no Pull Request.
+- **Contexto:** a janela fica aberta durante todo o voo, ao lado do simulador, que já ocupa a GPU e a memória.
+- **Alternativas:** egui (OpenGL); Slint (renderizador por software); WPF (ADR-0014); Win32/Direct2D escrito à mão.
+- **Medição** (máquina de desenvolvimento, 2026-12-24, protótipos equivalentes com 30 linhas de texto, um campo e um botão, build `release`):
+
+  | | egui 0.38 + OpenGL | Slint 1.19 por software |
+  |---|---|---|
+  | Memória privada | 47,5 MB | 5,3 MB |
+  | Working set privado | 27,6 MB | 4,7 MB |
+  | CPU em repouso | 0,16 a 0,31 % de um núcleo | 0 % |
+  | Executável | 5,0 MB | 9,9 MB |
+
+  Ressalva: medido com a sessão do Windows bloqueada e sem interação; repetir com o app completo.
+- **Decisão:** Slint, com `renderer-software` e `winit`. O mapa é desenhado com o elemento `Path` do próprio renderizador. A janela fica num crate próprio (`atc-ui`), que só conhece `UiModel` e `UiCommand`: trocar de biblioteca não toca o resto.
+- **Justificativa:** cerca de um nono da memória e nenhum uso da GPU, que é do simulador.
+- **Consequências:** licença "Royalty-free Desktop, Mobile, and Web Applications License 2.0" da Slint: gratuita, exige o componente `AboutSlint` numa tela "Sobre" acessível pelo menu principal. Compilar a janela do zero leva perto de 9 minutos na máquina de desenvolvimento.
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.

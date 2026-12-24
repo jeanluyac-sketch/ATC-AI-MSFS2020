@@ -33,14 +33,15 @@ src/airport    atc-airport     modelo do aeroporto, calibração, grafo, rota, m
 src/engine     atc-engine      fases, controladores, handoff, turnos, ATIS, copiloto
 src/sim        atc-sim         SimConnect por carregamento dinâmico; simulador de demonstração
 src/voice      atc-voice       executável da voz (STT + TTS)
-src/app        atc-app         biblioteca (sessão, áudio, PTT, IA, gravação) + executável atc-ai (janela)
+src/ui         atc-ui          janela em Slint; só conhece UiModel e UiCommand (ADR-0024)
+src/app        atc-app         biblioteca (sessão, áudio, PTT, IA, gravação) + executável atc-ai
 ```
 
 Dependências permitidas (o Cargo recusa ciclos; nenhuma outra aresta):
 
 ```text
 phrase → contracts      airport → contracts      engine → contracts, phrase, airport
-sim → contracts, airport      voice → contracts      app → todos menos voice (fala com ele por processo)
+sim → contracts, airport      voice → contracts      ui → contracts      app → todos menos voice (fala com ele por processo)
 ```
 
 `contracts`, `phrase`, `airport` e `engine` são **puros**: sem relógio, arquivo, rede, thread ou aleatoriedade. O tempo entra como `now: f64` (segundos). Mesma entrada, mesma saída (doc 05 §17).
@@ -334,7 +335,7 @@ Biblioteca (testável sem janela) + `main.rs`.
 | `ai` | `claude-haiku-5-5` por HTTPS com esquema JSON; prazo de 4 s; só escolhe entre as `options` do plano e reescreve a frase; passa por `validate`; rejeição ou erro → gabarito. Também conversa no interfone. Disjuntor: 3 falhas → desliga por 60 s |
 | `store` | `settings.json`, `airports/*.json`, `flights/*.jsonl`, `audit.jsonl` (ADR-0022); gravação atômica (arquivo temporário + renomear) |
 | `secrets` | Gerenciador de Credenciais do Windows (`CredWriteW`/`CredReadW`), nunca em arquivo nem em log |
-| `ui` | janela |
+| (crate `atc-ui`) | janela: `run(model: ModelSource, commands: Sender<UiCommand>)` |
 
 Linha de comando: `atc-ai` (janela), `atc-ai --demo` (abre já no simulador de demonstração), `atc-ai --headless-demo [--scale N]` (voo completo sem janela nem voz, imprime a transcrição, código 0 se chegou ao estacionamento), `atc-ai --memory` (imprime memória própria e do processo de voz e sai).
 
@@ -400,9 +401,9 @@ O arquiteto (Opus 5.6 Extra) só planeja e revisa relatórios. Código: agentes 
 | P5 SimConnect | `src/sim` (`simconnect`), `tests/fake-simconnect` | P1 |
 | P6 voz | `src/voice` | P1 |
 | P7 motor e copiloto | `src/engine` | P2, P3 |
-| P8 sessão, gravação, linha de comando | `src/app` sem `ui`, `audio`, `ptt`, `ai`, `secrets` | P4, P7 |
+| P8 sessão, gravação, linha de comando | `src/app` sem `audio`, `ptt`, `ai`, `secrets` | P4, P7 |
 | P9 áudio, PTT, cliente de voz, IA, segredos | módulos restantes de `src/app` | P1, P6 |
-| P10 janela | `src/app/src/ui` | P8 |
+| P10 janela | `src/ui` | P1 |
 | T1… testes | `tests/`, `src/*/tests` | o pacote testado |
 
 Regras comuns: ninguém edita arquivo de outro pacote; mudança em `contracts` é pedida ao arquiteto; `cargo` com `-j 3` no máximo; `cargo fmt` e `cargo clippy -D warnings` limpos antes de entregar; dependência nova só se estiver em `[workspace.dependencies]`.
