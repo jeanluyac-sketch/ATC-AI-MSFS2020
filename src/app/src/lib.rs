@@ -2,4 +2,5 @@
 
 pub mod audio;
 pub mod ptt;
+pub mod secrets;
 pub mod voice_client;
