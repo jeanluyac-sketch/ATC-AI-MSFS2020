@@ -138,4 +138,8 @@ pub trait SimLink {
     fn poll(&mut self, now: f64, out: &mut Vec<SimEvent>);
     fn request_airport(&mut self, icao: &str);
     fn execute(&mut self, cmd: &ApprovedCommand) -> Result<(), String>;
+    /// Problems found since the last call, in plain Portuguese; each one is given only once.
+    fn warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
