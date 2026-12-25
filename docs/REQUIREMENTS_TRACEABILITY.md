@@ -1,6 +1,6 @@
 # Rastreabilidade de requisitos
 
-**Estado: extração feita (2026-12-07).** Os 577 requisitos das seções 2 a 18 do master prompt estão catalogados em `docs/architecture/01_PRODUCT_REQUIREMENTS.md` e mapeados na matriz abaixo; ainda não foram refinados pela pesquisa da Fase 0. Nenhum requisito do master prompt foi descartado.
+**Estado em 2026-12-25.** Os 577 requisitos das seções 2 a 18 do master prompt estão catalogados em `docs/architecture/01_PRODUCT_REQUIREMENTS.md` e mapeados na matriz no fim deste documento, que é a da Fase 0 (o plano). O que a v0.1 cobre de fato está em "Cobertura na v0.1": 357 atendidos, 71 parciais e 149 não atendidos. Nenhum foi conferido no MSFS real. Nenhum requisito do master prompt foi descartado.
 
 ## Esquema de identificadores
 
@@ -61,6 +61,179 @@ Fases conforme a sequência de referência do master prompt (seção 19.4); a se
 | 23. Perguntas a responder | — (verificação final da Fase 0) | 00 | 0 |
 
 Os números de documento referem-se ao índice em `docs/00_MASTER_PROJECT.md`.
+
+## Cobertura na v0.1 (2026-12-25)
+
+Requisito → módulo → teste, por faixa de IDs. Todo ID aparece uma vez. Módulos são pastas de `src/`; os testes são arquivos ou nomes de funções de teste.
+
+- **Atendido**: há código e teste automático, na demonstração ou com dublês. **Não** quer dizer conferido no MSFS 2020 real: nenhum requisito foi.
+- **Parcial**: atende parte do enunciado, ou falta teste; a coluna final diz o quê.
+- **Não atendido**: não há código para isso na v0.1.
+
+### Produto (FR) e qualidade (NFR)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| FR-001 a 005 | `sim`, `airport`, `app` | `link.rs`, `airport/tests/directory.rs` | Atendido | falta o MSFS real (R-11) |
+| FR-006, 007 | `engine` | `flight.rs`, `scenarios.rs` | Atendido | |
+| FR-008 | `airport`, `engine` | `a_clearance_names_only_procedures_in_the_data` | Atendido | |
+| FR-009 | — | — | Não atendido | cartas são da Fase 6; hoje não há nenhuma |
+| FR-010 | `voice`, `app` | `speech_goes_in_and_out_through_the_voice` | Atendido | voz humana não testada (R-15) |
+| FR-011 | `engine` (`pm`) | `each_copilot_level_does_only_what_it_may` | Parcial | sem checklists nem briefing |
+| FR-012 | — | — | Não atendido | injeção de tráfego: Fase 8 |
+| FR-013 | `app` (`ai`) | `ai/tests.rs` | Parcial | só chave própria da Anthropic |
+| FR-014 | todos | `flight.rs` | Atendido | funciona sem IA nem internet |
+| NFR-001, 002 | todos | revisão | Atendido | |
+| NFR-003, 004 | `sim`, `airport` | `link.rs`, `model.rs` | Atendido | |
+| NFR-005 a 013 | `engine`, `contracts`, `app` | `scenarios.rs`, `guard.rs`, `store.rs` | Atendido | núcleo de passos e eventos, sem barramento |
+| NFR-014, 022 | `sim`, `app` | `waits_for_the_simulator_and_reconnects`, `the_flight_survives_a_lost_connection` | Atendido | |
+| NFR-015, 016 | `app` (`ai`) | `three_failures_pause_the_ai`, `a_bad_ai_never_changes_the_flight` | Atendido | |
+| NFR-017, 018 | `app`, `voice` | `a_voice_that_dies_leaves_the_flight_in_text` | Atendido | |
+| NFR-019 | `airport`, `engine` | `an_unknown_frequency_is_silent_with_a_warning` | Atendido | |
+| NFR-020, 021, 023, 024 | `engine`, `sim` | `a_jump_drops_every_clearance`, `pause_menu_and_flight_changes` | Atendido | |
+| NFR-025 | `airport` | `damaged_airports_never_panic` | Atendido | |
+| NFR-026 | — | — | Não atendido | não detecta pacotes alterados |
+| NFR-027, 028, 038 | todos | `memory.rs` | Parcial | o app completo ainda não foi medido |
+| NFR-029, 030, 034 a 037 | `sim`, `app` | `position_rate_follows_the_phase_and_pause_is_reported`, `timing_of_one_poll` | Parcial | latência real não medida |
+| NFR-031 | `app` (`ai`) | `request_has_the_agreed_shape` | Parcial | há limite por resposta, sem contagem de uso |
+| NFR-032, 033 | `voice` | `selftest.rs` (pede vozes) | Parcial | medido só na máquina de desenvolvimento |
+| NFR-039 a 041 | workspace | o Cargo recusa ciclos | Atendido | |
+| NFR-042 | `sim` | `version_mismatch_and_msfs_2024_stop_for_good` | Atendido | |
+
+### Simulador (SIM) e dados (DATA)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| SIM-001 a 003 | `sim` | `link.rs`, `sim/tests/acceptance.rs` | Atendido | só com a DLL falsa |
+| SIM-004 a 007, 009 a 012 | `sim` | `aircraft_radios_list_and_traffic` | Atendido | |
+| SIM-008 (TAS), 013, 014, 016, 017 | — | — | Não atendido | TAS, atitude, superfícies, trem e flaps não são lidos |
+| SIM-015, 018 | `sim` | `aircraft_radios_list_and_traffic` | Parcial | só motor 1 ligado e peso total |
+| SIM-019 a 022 | `sim` | `flight_plan_from_the_simulator`, `models` | Atendido | |
+| SIM-023, 024 | `airport`, `sim` | `location_on_the_surface` | Atendido | |
+| SIM-025, 027 a 031, 034 a 036, 038, 039 | `sim`, `airport` | `link.rs`, `frequencies_in_any_unit` | Atendido | 8,33 kHz não conferido (R-13) |
+| SIM-026 | `sim` | `a_refused_variable_is_replaced_and_explained_once` | Atendido | |
+| SIM-032, 033 | `airport` | `radio_off_range_limits_and_band` | Parcial | distância calculada pelo app, não lida dessas variáveis |
+| SIM-037 | `sim` | `commands_map_to_the_catalogue` | Atendido | |
+| SIM-040 a 051 | `sim`, `airport` | `whole_airport`, `taxi.rs` | Atendido | formato do Facilities não confirmado no real (R-11) |
+| SIM-052 | `sim`, `engine` | `a_clearance_names_only_procedures_in_the_data` | Parcial | nome, pista e extremos; sem a trajetória |
+| SIM-053 | `sim` | `whole_airport` | Parcial | torre e declinação; sem outras informações |
+| DATA-001, 002, 017, 019, 020, 022 a 024, 027 a 030, 034, 035, 038 a 040 | `airport`, `sim`, `app` | `model.rs`, `whole_airport`, `incomplete_and_missing_airports` | Atendido | aeroportos lidos sob demanda |
+| DATA-003 | `sim` | — | Parcial | recebe o que o simulador entrega; não sabe se veio de addon |
+| DATA-025, 026 | `sim` | `a_repeated_list_packet_does_not_cut_the_list` | Parcial | lista em memória, sem base mundial |
+| DATA-033 | `sim`, `engine` | `whole_airport` | Parcial | igual a SIM-052 |
+| DATA-004 a 016, 018, 021, 031, 032, 036, 037 | — | — | Não atendido | extração e pacotes: Fase 2 |
+| DATA-041 a 045 | `app` (`store`), `sim` | `from_the_demonstration_to_msfs_and_back` | Parcial | pastas por origem; não há fonte externa para isolar |
+| DATA-046, 047 | `contracts` (`raw`) | `short_sections_are_incomplete_and_json_round_trips` | Atendido | versão e data em cada aeroporto gravado |
+| DATA-048 a 050, 052 a 054, 064 | — | — | Não atendido | sem banco SQL nem pacotes (ADR-0022) |
+| DATA-051 | `app` (`store`) | `corrupt_files_are_set_aside_with_a_warning` | Parcial | confere se o arquivo é legível, sem assinatura |
+| DATA-055 | `sim` | `aircraft_radios_list_and_traffic` | Parcial | tráfego só em memória |
+| DATA-056 a 063 | `app` (`store`) | `store.rs` | Parcial | sessão interrompida não é retomada ao reabrir |
+| DATA-065 | repositório | revisão | Atendido | |
+
+### Controladores (ATC)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| ATC-001 a 009 | `airport`, `engine` | `directory.rs`, `a_station_that_is_not_the_next_one_redirects_without_taking_over`, `roles_stay_within_their_work` | Atendido | |
+| ATC-010 a 016 | `engine` | `flight.rs`, `ground_gives_the_clearance_where_there_is_no_clearance_position` | Atendido | |
+| ATC-017 a 025 | `engine`, `airport` | `a_runway_is_crossed_only_after_its_own_clearance`, `taxi.rs` | Atendido | |
+| ATC-026 a 028, 031 a 033 | `engine` | `engine/tests/acceptance.rs` | Atendido | |
+| ATC-029 | `engine` | `a_vfr_circuit_leaves_and_lands_at_the_same_airport` | Atendido | |
+| ATC-030, 114 | `engine` | `traffic_on_final_makes_the_departure_wait_or_line_up` | Parcial | protege a pista; sem separação entre aviões em voo |
+| ATC-034, 035, 037, 039 | `engine` | `flight.rs` | Atendido | |
+| ATC-036, 045 | `engine` | — | Não atendido | Departure e Center mandam direto ao ponto, sem proas |
+| ATC-038 | `engine` | `a_clearance_names_only_procedures_in_the_data` | Parcial | a SID é citada, o voo por ela não é acompanhado |
+| ATC-040, 041, 043, 044, 047 | `engine` | `a_centre_out_of_turn_sends_the_pilot_to_the_right_station` | Atendido | |
+| ATC-042, 068, 111 | `airport` | `a_center_answers_only_in_its_sector` | Parcial | setor é regra do app, pela distância (ADR-0010) |
+| ATC-046, 055 | — | — | Não atendido | separação e sequenciamento: Fase 8 |
+| ATC-048 | `engine` | — | Parcial | a coordenação é implícita na transferência |
+| ATC-049, 050, 052 a 054, 057 | `engine` | `without_an_approach_procedure_the_aircraft_is_vectored_to_final` | Atendido | sem sub-posições de Approach |
+| ATC-051 | `phrase` | — | Não atendido | a frase existe, mas o motor nunca designa STAR |
+| ATC-056 | `phrase` | — | Não atendido | a frase existe, mas o motor nunca dá velocidade |
+| ATC-058, 061 | `engine` | revisão | Atendido | ADR-0013 |
+| ATC-059, 060 | `engine` | `opened_during_the_landing_roll_the_aircraft_is_taxied_in` | Atendido | |
+| ATC-062 a 067, 069 a 076 | `engine` | `staying_on_the_old_frequency_brings_a_reminder`, `flight.rs` | Atendido | |
+| ATC-077, 078, 082 a 084, 086 a 088 | `phrase` | `phrase/tests/acceptance.rs`, `exact_wording` | Atendido | |
+| ATC-079 a 081 | `phrase` | `exact_wording` | Parcial | FAA, DECEA e AIP não conferidos com os manuais (R-14) |
+| ATC-085 | — | — | Não atendido | só inglês e português |
+| ATC-089 a 092, 094, 095, 097 a 100 | `phrase`, `engine` | `every_request_is_understood`, `a_wrong_value_is_corrected_and_then_confirmed` | Atendido | |
+| ATC-093 | `engine` | `an_altitude_bust_is_noticed_once_a_minute` | Atendido | |
+| ATC-096 | `phrase`, `engine` | `every_request_in_every_phase_gets_a_safe_answer` | Parcial | o pedido é entendido; vetor só na aproximação |
+| ATC-101 a 110, 112, 113, 115 | `engine` | `engine/tests/acceptance.rs` | Atendido | |
+
+### Inteligência artificial (AI)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| AI-001, 002, 008 a 014, 069 | `engine`, `phrase` | `validator_rejects_improper_text`, `roles_stay_within_their_work` | Atendido | |
+| AI-003, 005 a 007, 015 a 020 | `app` (`ai`, `session`) | `the_ai_rewords_within_the_rules`, `the_ai_chats_only_when_the_order_is_unknown` | Atendido | dois papéis no mesmo modelo, sem conversa entre eles |
+| AI-004, 052 | — | — | Não atendido | um só modelo para os dois papéis |
+| AI-021 a 026, 028 a 031 | — | — | Não atendido | assinaturas: ADR-0008, aguarda o proprietário |
+| AI-027, 032, 060 a 062, 067 | `app` (`ai`) | `three_failures_pause_the_ai`, `deadline_covers_both_attempts` | Atendido | a contingência é a frase pronta, não outro provedor |
+| AI-033, 034, 041, 043 | `app` (`ai`, `secrets`) | `ai/tests.rs`, `saves_replaces_loads_and_deletes` | Atendido | nenhuma chamada real (R-16) |
+| AI-035 a 038, 053 a 058 | — | — | Não atendido | outros provedores e modelos locais: Fase 9 |
+| AI-039, 040, 059 | `app` (`ai`) | troca do transporte nos testes | Parcial | há um ponto de troca, não um gerenciador |
+| AI-042 | `contracts` (`Settings`) | `settings_fill_missing_fields` | Parcial | só editando `settings.json` |
+| AI-044 a 051, 063 a 066 | — | — | Não atendido | limites fixos no código; sem telas, custo nem medição |
+| AI-068 | `engine`, `app` | `flight.rs` | Atendido | |
+| AI-070 a 077, 079 a 082 | `app` (`ai`), `phrase` | `validator_rejects`, `chat_check_blocks_unknown_numbers_and_clearances` | Atendido | |
+| AI-078 | `app` (`ai`) | revisão | Parcial | contrato reduzido a opção e texto |
+
+### Táxi (TAXI) e copiloto (PM)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| TAXI-001 a 019, 021 a 025, 027, 030 a 032 | `airport`, `engine` | `airport/tests/taxi.rs`, `airport/tests/acceptance.rs` | Atendido | sinais e eixos do grafo real não confirmados (Q-15) |
+| TAXI-020 | `phrase` | `every_request_in_every_phase_gets_a_safe_answer` | Não atendido | o pedido é entendido, mas não há orientação passo a passo |
+| TAXI-026 | `airport` | `weight_limit_closes_a_path` | Parcial | usa o peso; não compara a largura |
+| TAXI-028 | `airport` | `calibration_finds_each_convention` | Parcial | nenhum cenário de terceiros testado |
+| TAXI-029 | — | — | Não atendido | não há cartas |
+| PM-001 a 005, 012 a 015, 017 a 024 | `engine` (`pm`), `app` | `the_pm_speaks_only_as_its_level_allows`, `orders_on_the_intercom_respect_the_level` | Atendido | conversa livre só com a IA |
+| PM-009, 010 | `engine` (`pm`) | `an_altitude_bust_is_noticed_once_a_minute` | Parcial | avisa desvios de rota e altitude; não conduz a navegação nem a descida |
+| PM-006, 008, 011 | — | — | Não atendido | não acompanha a configuração do avião nem conduz decolagem e pouso |
+| PM-007, 016 | — | — | Não atendido | checklists e briefing: Fase 7 |
+| PM-025, 027 a 031 | `contracts` (`guard`), `app` | `guard.rs`, `stop_silences_and_blocks_in_the_same_step` | Atendido | só rádios e transponder |
+| PM-026 | — | — | Não atendido | nível 3 funciona como o 2 no MSFS |
+
+### Som (AUD)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| AUD-001 a 007, 009, 010, 012, 018 a 021 | `app`, `voice` | `ptt.rs`, `speech_goes_in_and_out_through_the_voice` | Atendido | voz humana não testada (R-15) |
+| AUD-008, 022 | — | — | Não atendido | sem serviço de voz em nuvem |
+| AUD-011, 013 a 016 | — | — | Não atendido | sem ajuste de sensibilidade, detecção de voz ou ruído |
+| AUD-017 | `app` | — | Parcial | o texto ouvido aparece na conversa; não pede confirmação |
+| AUD-023, 026, 027, 029, 032 | `voice`, `app` | `a_station_keeps_its_voice_and_stays_in_range` | Atendido | |
+| AUD-024, 025, 028, 030, 031 | — | — | Não atendido | as vozes são sorteadas pela estação; não há escolha nem sotaque |
+| AUD-033 a 038, 041, 045 a 047 | `app` (`audio/dsp`) | `dsp.rs` | Atendido | inteligibilidade não julgada por pessoas |
+| AUD-039, 040, 042 a 044 | — | — | Não atendido | interferência, cortes e outros efeitos |
+
+### Tráfego (TRF), cartas (CHT), janela (UI) e segurança (SEC)
+
+| Requisitos | Módulo | Teste | Estado | Observação |
+|---|---|---|---|---|
+| TRF-002, 012 a 014 | `sim` | `aircraft_radios_list_and_traffic` | Atendido | |
+| TRF-003 | `engine` | `random_pilots_are_never_cleared_onto_an_occupied_runway` | Parcial | só ocupação de pista e aviso de tráfego |
+| TRF-001, 004 a 011, 015 a 034 | — | — | Não atendido | Fase 8 |
+| CHT-001 a 013 | — | — | Não atendido | Fase 6; nenhuma carta existe no app |
+| UI-001 a 013, 019, 020, 024, 025, 027 | `ui`, `app` | `ui/src`, `app/tests/session.rs` | Atendido | aparência conferida por imagens, não por teste |
+| UI-014 | `ui` | — | Parcial | tráfego só como desenho no mapa |
+| UI-016 | `ui` | `profile_needs_both_ends_of_the_plan` | Parcial | distância, rumo e perfil |
+| UI-034 | `ui` | — | Parcial | falta o voo de avaliação feito por uma pessoa |
+| UI-021 | `ui` | — | Parcial | existe; sem teste |
+| UI-022, 026 | `ui` | — | Parcial | janela comum do Windows; sem recurso próprio |
+| UI-023 | `app` (`ptt`) | `ptt.rs` | Parcial | só os dois botões de falar |
+| UI-030 | `ui`, `app` | `the_key_is_never_shown_nor_written` | Atendido | |
+| UI-031 | `app` (`store`) | `audit_and_flight_are_lines_and_audit_failure_is_reported` | Parcial | grava em arquivo; não há tela |
+| UI-015, 017, 018, 028, 029, 032, 033 | — | — | Não atendido | |
+| SEC-001 a 003 | todos | revisão | Atendido | |
+| SEC-004 | `ui` | revisão | Atendido | aviso na abertura e em Sobre |
+| SEC-005, 009 | `sim`, `contracts`, `voice` | `random_packets_with_a_fixed_seed`, `hostile_headers_and_json_are_errors` | Atendido | |
+| SEC-006, 007 | `app` (`secrets`) | `refuses_bad_keys_without_repeating_them`, `api_key_never_reaches_debug_output` | Atendido | |
+| SEC-008 | `app` | — | Parcial | só o registro de falhas e o relatório do simulador |
+| SEC-010, 011 | `app` (`ai`), `phrase` | `validator_rejects_questions_and_strays`, `chat_check_blocks_unknown_numbers_and_clearances` | Atendido | |
+| SEC-012 | `contracts`, `app` | `every_decision_is_audited` | Parcial | comandos ao avião; as decisões do motor ficam só na conversa |
+| SEC-013 a 015 | `contracts` (`guard`), `app` | `rule_1_emergency_stop`, `without_an_audit_trail_no_command_goes_out` | Atendido | |
 
 ## Matriz de requisitos
 
