@@ -67,7 +67,9 @@ Lista de referência do master prompt (seção 20); pode ser ampliada. Os arquiv
 | 16 | `16_TESTING_STRATEGY.md` | Estratégia de testes | `docs/testing/` | v1 |
 | 17 | `17_IMPLEMENTATION_ROADMAP.md` | Fases, gates e dependências | `docs/implementation/` | v1 |
 | 18 | `18_MULTI_AGENT_WORKPLAN.md` | Orquestração e prompts de delegação | `docs/implementation/` | v1 |
-| 19 | Decisões arquiteturais | ADRs | `docs/ARCHITECTURAL_DECISIONS.md` | ADR-0001 a 0019 |
+| — | `19_RUST_IMPLEMENTATION_BLUEPRINT.md` | Planta do código da v0.1 | `docs/implementation/` | v0.1 |
+| — | `20_V02_BLUEPRINT.md` | Planta da v0.2, sem o simulador | `docs/implementation/` | v0.2 |
+| 19 | Decisões arquiteturais | ADRs | `docs/ARCHITECTURAL_DECISIONS.md` | ADR-0001 a 0025 |
 | 20 | Riscos e questões em aberto | Riscos, incertezas | `docs/RISKS_AND_OPEN_QUESTIONS.md` | Inicial |
 | — | Rastreabilidade | IDs e matriz | `docs/REQUIREMENTS_TRACEABILITY.md` | Matriz preenchida (577 IDs) |
 | — | Relatórios de pesquisa por frente | Fontes, evidências, datas | `docs/research/` | Concluídos (R01–R11) |
@@ -105,6 +107,8 @@ Sugeridas pelo master prompt (seção 19.2); a divisão final e os prompts de de
 8. Windows/UI
 9. Dados e persistência
 10. Testes e confiabilidade
+
+> **Depois da Fase 0 (2026-12-25):** os PRs #1 e #2 foram integrados e a v0.1 foi programada em Rust. O estado atual está em `docs/STATUS.md`. Nas seções 8 e 9 abaixo, as respostas 2, 3, 4, 8, 17 e 18 foram substituídas pelos ADR-0020 a 0024.
 
 ## 8. Situação da Fase 0 (2026-12-10)
 

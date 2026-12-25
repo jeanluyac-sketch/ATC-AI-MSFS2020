@@ -1,0 +1,193 @@
+export struct ItemData { label: string, value: string, check: int }
+export struct ItemLine { items: [ItemData] }
+export struct StripData {
+    role: string,
+    role-name: string,
+    /// A word of aviation in the strip, explained.
+    note: string,
+    station: string,
+    title: string,
+    lines: [ItemLine],
+    pending: bool,
+    superseded: bool,
+    summary: string,
+}
+export struct ChoiceData { id: string, name: string }
+/// status: 0 resolved, 1 ambiguous, 2 unknown, 3 off.
+export struct RadioData {
+    index: int,
+    active: string,
+    standby: string,
+    station: string,
+    status: int,
+    choices: [ChoiceData],
+    transmits: bool,
+}
+export struct CueData { title: string, say: string, primary: bool }
+/// kind: 0 pilot, 1 controller, 2 PM on the radio, 3 intercom, 4 system.
+export struct LogData { time: string, who: string, kind: int, text: string }
+/// `left`: seconds to answer; `share`: part of the time still left, 0 to 1.
+export struct ProposalData { id: string, text: string, left: int, share: float }
+export struct LabelData { x: length, y: length, text: string }
+export struct ShapeData { x: length, y: length, commands: string }
+
+export global App {
+    /// Flips to redraw the whole window.
+    in-out property <bool> repaint;
+    in property <string> version;
+    in property <[string]> voice-credits;
+    /// 0 nothing chosen, 1 connecting, 2 connected, 3 lost.
+    in property <int> conn;
+    in property <string> conn-text;
+    in property <bool> demo;
+    in property <float> time-scale: 1;
+    in property <bool> clock-held;
+    in property <string> callsign;
+    in property <string> airport;
+    in property <string> phase;
+    /// Position on the flight progress bar; -1 hides the marker.
+    in property <int> step: -1;
+    in property <bool> stopped;
+    in property <[string]> alerts;
+    in property <[StripData]> open-strips;
+    in property <[StripData]> old-strips;
+    in property <[RadioData]> radios;
+    /// Who hears the radio that transmits.
+    in property <string> talking-to;
+    /// Radios on a frequency shared by several stations.
+    in property <int> asking;
+    in property <string> next-name;
+    in property <string> next-freq;
+    in property <bool> next-tuned;
+    in property <[ProposalData]> proposals;
+    in property <string> squawk-assigned;
+    /// Given by the controller and not read back yet.
+    in property <string> squawk-waiting;
+    in property <string> squawk-now;
+    in property <[CueData]> cues;
+    in property <[LogData]> log;
+    in property <string> voice;
+    /// 0 installed, 1 not installed, 2 downloading, 3 failed.
+    in property <int> voice-state;
+    in property <float> voice-progress;
+    in property <string> voice-offer;
+    in property <[string]> inputs;
+    in property <[string]> outputs;
+    in property <bool> has-api-key;
+    in property <string> memory;
+    in property <string> ai;
+    in property <string> plan;
+    /// What to do now; `step-button` is empty when there is nothing to press.
+    in property <string> step-title;
+    in property <string> step-detail;
+    in property <string> step-note;
+    in property <string> step-button;
+    in property <string> step-other;
+    /// 0 map, 1 flight.
+    in-out property <int> view;
+    /// What is being typed; shared by every layout.
+    in-out property <string> draft;
+
+    in property <bool> has-aircraft;
+    in property <string> dest-nm;
+    in property <string> dest-bearing;
+    in property <string> altitude;
+    in property <string> speed;
+    in property <string> heading;
+
+    /// Flight profile, from 0 to 1: distance flown, height and where the climb ends.
+    in property <bool> has-profile;
+    in property <float> profile-x;
+    in property <float> profile-y;
+    in property <float> profile-cruise;
+    in property <float> profile-climb;
+    in property <string> cruise;
+    in property <string> origin;
+    in property <string> destination;
+
+    in property <bool> has-map;
+    in-out property <length> map-w;
+    in-out property <length> map-h;
+    in-out property <float> zoom: 1;
+    in property <string> map-runways;
+    in property <string> map-taxiways;
+    in property <string> map-holds;
+    in property <string> map-route;
+    in property <string> map-stop;
+    in property <[LabelData]> runway-names;
+    in property <[LabelData]> taxiway-names;
+    in property <[LabelData]> stand-names;
+    in property <[ShapeData]> traffic;
+    in property <[ShapeData]> aircraft;
+
+    /// 0 three columns, 1 one column, 2 compact.
+    in property <int> layout;
+    /// The piece that connects to the simulator is missing.
+    in-out property <bool> no-dll;
+    /// Why the aircraft is not on the map.
+    in property <string> map-note;
+    /// 0 flight, 1 settings, 2 about, 3 how to connect.
+    in-out property <int> page;
+    in-out property <string> plan-error;
+
+    callback refresh-devices();
+    callback install-voice();
+    callback connect();
+    callback start-demo();
+    callback stop();
+    callback resume();
+    callback set-time-scale(float);
+    callback toggle-compact();
+    callback ptt-down(bool);
+    callback ptt-up(bool);
+    callback do-step();
+    callback do-other();
+    callback typing(bool);
+    callback send(bool, string);
+    callback repeat();
+    callback tune-standby(int, string) -> bool;
+    callback tune-next();
+    callback swap(int);
+    callback transmit-on(int);
+    callback choose(int, string);
+    callback set-squawk();
+    callback answer(string, bool);
+    callback set-plan(string, string, bool, string) -> string;
+}
+
+/// Editable copy of the settings; `changed` saves all of them.
+export global Cfg {
+    in-out property <int> profile;
+    in-out property <int> pm-level;
+    in-out property <bool> pm-reads-back;
+    in-out property <string> ptt-radio;
+    in-out property <string> ptt-intercom;
+    in-out property <string> input-device;
+    in-out property <string> output-device;
+    in-out property <float> volume;
+    in-out property <float> radio-effect;
+    in-out property <bool> ai-enabled;
+    in-out property <string> transition-alt;
+    in-out property <string> simconnect-path;
+    in-out property <bool> always-on-top;
+    in-out property <bool> compact;
+    in-out property <float> scale: 1;
+
+    in-out property <string> plan-from;
+    in-out property <string> plan-to;
+    in-out property <bool> plan-ifr;
+    in-out property <string> plan-cruise;
+
+    in-out property <bool> save-history;
+
+    callback save();
+    callback clear-history();
+    callback set-pm-level(int);
+    /// Button being captured by the application: 0 none, 1 radio, 2 intercom.
+    in-out property <int> capturing;
+    in-out property <string> capture-error;
+    callback capture(int);
+    callback cancel-capture();
+    callback set-api-key(string);
+    callback clear-api-key();
+}

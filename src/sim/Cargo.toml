@@ -1,0 +1,13 @@
+[package]
+name = "atc-sim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+atc-contracts.workspace = true
+atc-airport.workspace = true
+libloading.workspace = true

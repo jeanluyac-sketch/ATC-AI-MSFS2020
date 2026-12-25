@@ -6,6 +6,8 @@ Regras de engenharia da skill Ponytail (adaptador oficial, cópia literal): @AGE
 
 Aplicativo Windows que roda em paralelo ao **Microsoft Flight Simulator 2020** e simula controle de tráfego aéreo completo (Clearance, Ground, Tower, Departure, Center, Approach) e um copiloto virtual (PM AI), com voz (STT/TTS), leitura dos rádios do cockpit, táxi guiado pelo grafo do aeroporto e tráfego opcional. Conexão principal: SimConnect. Uso pessoal do proprietário; somente simulação.
 
+Código em **Rust** (ADR-0020), workspace com crates em `src/`. Planta e regras de código: `docs/implementation/19_RUST_IMPLEMENTATION_BLUEPRINT.md`. Como compilar e testar: `docs/COMPILAR.md`. Os documentos 02 a 16 foram escritos para C#/.NET: valem para o **comportamento**; em linguagem, módulos e nomes, vale o 19.
+
 Especificação completa: `prompts/MASTER_PROMPT_ATC_MSFS2020_REVISADO.md`. Não a resuma nem a reescreva; em caso de dúvida, ela prevalece sobre resumos.
 
 ## Antes de trabalhar
@@ -39,6 +41,7 @@ Especificação completa: `prompts/MASTER_PROMPT_ATC_MSFS2020_REVISADO.md`. Não
 - Exemplos de teste só sintéticos e redistribuíveis, em `tests/fixtures/`.
 - Confira o diff contra segredos antes de cada commit/push. Se houver exposição: pare, avise o proprietário e trate a credencial como comprometida.
 - Não adicione licença: ver `LICENSE-STATUS.md`.
+- Distribua programas **só** pelo zip de `tools/package.ps1`: os executáveis de `target/` guardam o caminho da pasta do usuário.
 
 ## Git
 
@@ -52,7 +55,9 @@ Especificação completa: `prompts/MASTER_PROMPT_ATC_MSFS2020_REVISADO.md`. Não
 - O agente principal (arquiteto-chefe) mantém a visão global, define o escopo de cada agente, revisa criticamente e integra.
 - Cada delegação tem: objetivo e escopo, contexto mínimo, requisitos relacionados, perguntas específicas, fontes, entregáveis e formato, interfaces a respeitar, fora de escopo, critérios de aceitação e incertezas a registrar.
 - Agentes especializados propõem; não alteram unilateralmente a arquitetura global nem contratos compartilhados. Dois agentes não editam os mesmos arquivos centrais ao mesmo tempo.
-- Preferência: Opus 5.5 para arquitetura, decisões críticas, revisão e integração; Sonnet 5.5 para pesquisas e tarefas delimitadas. Sem agentes além do necessário.
+- Divisão por modelo, preferência registrada pela executora: **Opus 5.6 em esforço Extra** só planeja e revisa; **Opus 5.6 em esforço baixo** programa e corrige; **Sonnet 5.6 em esforço médio** testa e relata falhas, sem corrigir o código do produto. Sem agentes além do necessário.
+- **Checkpoints curtos e commitados**: um entregável por vez, com commit ao terminar cada um. Depois de uma interrupção por limite de uso, retome da fila em `docs/STATUS.md` sem pedir confirmação.
+- Vários agentes na mesma pasta: `git add` só dos seus caminhos e `git commit -- <caminhos>`; `cargo` com no máximo `-j 3`.
 
 ## Ponytail (skill de código do projeto)
 

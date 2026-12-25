@@ -135,7 +135,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 
 ## ADR-0014 — Plataforma: C# em .NET 10 LTS, x64, WPF; cliente SimConnect escolhido por teste
 
-- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — **validar no simulador** (teste de viabilidade no início da Fase 1)
+- **Estado:** **substituída pelo ADR-0020 em 2026-12-24.** Antes: aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — **validar no simulador** (teste de viabilidade no início da Fase 1)
 - **Contexto:** o master prompt sugere C#/.NET e WPF/WinUI 3 (seções 3.1 e 14). Fontes: R08 (segunda passada) e R01-Q01. .NET 10 é o LTS atual (suporte até 14-nov-2028); .NET 8 e 9 saíram de suporte em 10-nov-2026. A DLL gerenciada oficial do SimConnect só é documentada para .NET Framework 4.7, com handle de janela; o cliente nativo aceita handle de evento; existe o wrapper SimConnect.NET (MIT, beta).
 - **Alternativas:** UI em WPF, WinUI 3, Avalonia, WinForms ou pilha web (Tauri/Electron); cliente SimConnect pela DLL gerenciada oficial, por P/Invoke no cliente nativo ou pelo SimConnect.NET.
 - **Decisão:** C# em .NET 10 LTS, x64, WPF com MVVM e `Microsoft.Extensions.Hosting`, em processo único (ADR-0012). Todo acesso ao simulador fica atrás de `ISimConnectBridge`. O cliente SimConnect é escolhido por um teste de viabilidade no simulador real no início da Fase 1, comparando as três opções em .NET 10; o vencedor vira emenda a este ADR. WinUI 3 é a segunda opção de UI.
@@ -153,7 +153,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 
 ## ADR-0016 — Voz: Whisper local em CPU, Piper como processo separado, destinatário por botão de PTT
 
-- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — escolha final de modelo e voz depende de teste A/B com frases ATC sintéticas e do simulador em execução
+- **Estado:** **itens 1 e 2 substituídos pelo ADR-0021 (2026-12-24).** Antes: aprovada (arquiteto-chefe, Fase 0, 2026-12-07) — escolha final de modelo e voz depende de teste A/B com frases ATC sintéticas e do simulador em execução
 - **Contexto:** o master prompt pede STT/TTS locais ou em nuvem, vozes por estação, efeitos VHF e seleção confiável entre ATC e PM (seções 9 e 10). Fonte: R06.
 - **Alternativas:** STT por whisper.cpp/Whisper.net, faster-whisper (Python), sherpa-onnx (Parakeet) ou nuvem; TTS por Piper, Kokoro, XTTS-v2, nuvem ou voz do Windows; destinatário por dois botões de PTT, palavra de ativação ou classificação por conteúdo.
 - **Decisão:**
@@ -176,7 +176,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 
 ## ADR-0018 — Persistência: SQLite por `Microsoft.Data.Sqlite`, quatro arquivos isolados, banco operacional reconstruído e não migrado
 
-- **Estado:** aprovada (arquiteto-chefe, Fase 0, 2026-12-09) — volume e tempo de extração a medir no simulador
+- **Estado:** **suspensa na v0.1 pelo ADR-0022 (2026-12-24).** Antes: aprovada (arquiteto-chefe, Fase 0, 2026-12-09) — volume e tempo de extração a medir no simulador
 - **Contexto:** o master prompt sugere SQLite (seção 15) e exige separar dado do simulador, dado externo e dado do usuário (6.2, 6.5, 15). Fonte: R09.
 - **Alternativas:** SQLite, DuckDB, LiteDB, SpatiaLite; acesso por `Microsoft.Data.Sqlite` (ADO.NET) ou EF Core; banco único ou arquivos separados.
 - **Decisão:** SQLite (versão mínima 3.51.3, verificada na abertura, por causa de bug de corrupção do WAL documentado da 3.7.0 à 3.51.2) via `Microsoft.Data.Sqlite`, SQL escrito à mão, sem EF Core. Quatro arquivos: `sim_ops.db` (só dado do simulador; só o extrator escreve), `ext_optional.db` (tráfego e cartas externos, desativável), `user_data.db` (preferências, configuração de IA e áudio, perfis regionais do ADR-0011, histórico permanente, confirmações de proveniência) e `session_runtime.db` (temporário por voo). Sem chave estrangeira nem `ATTACH` entre arquivos. O banco operacional não tem migração: esquema novo = reextração, gravada em arquivo de preparação e trocada por renomeação atômica depois de validada. Os outros arquivos migram por scripts numerados com `PRAGMA user_version`.
@@ -197,6 +197,98 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** tráfego real é exceção expressa do master prompt; fica como tipo separado (`ExternalTrafficTrack`) com proveniência, sem tocar aeroportos, pistas ou frequências (ADR-0001).
 - **Consequências:** sequenciamento e separação do ATC (doc 05) usam tráfego observado; tráfego multiplayer é tratado como não confiável. O External Traffic Provider não referencia o banco operacional (02 §3 regra 4).
 
+## ADR-0020 — Plataforma: Rust, em vez de C#/.NET; Rattle avaliada e recusada
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24, por pedido da executora de priorizar baixo consumo de RAM). Substitui o ADR-0014. O proprietário pode revogar no Pull Request.
+- **Contexto:** o aplicativo roda ao lado do MSFS 2020, que já ocupa a maior parte da memória. A executora pediu baixo consumo de RAM e a avaliação de Rust e da linguagem Rattle, da Anthropic.
+- **Alternativas:** C#/.NET 10 com WPF (ADR-0014); Rust; Rattle; C++.
+- **Decisão:** Rust estável, alvo `x86_64-pc-windows-gnu`, workspace com crates separados (doc 19 §2).
+  - **Rattle recusada.** Segundo o README oficial (github.com/anthropics/rattle, consultado em 2026-12-24), é prévia de pesquisa sem manutenção, desaconselhada para produção, e só gera programas para Linux x86-64 sem glibc. O aplicativo é para Windows e precisa chamar bibliotecas do Windows.
+  - O SimConnect é usado pela biblioteca nativa, carregada em tempo de execução; não há dependência do SDK para compilar.
+- **Justificativa:** não há coletor de lixo nem máquina virtual na memória; o compilador garante a separação dos módulos (o Cargo recusa ciclos) e a regra "só a camada de permissões escreve no simulador" (`ApprovedCommand` sem construtor público), que em C# dependeriam de testes de arquitetura.
+- **Consequências:** o ADR-0012 (processo único, escritor único) continua valendo para o núcleo, com a exceção da voz (ADR-0021); a regra "só `Contracts`" do doc 02 §3 vira o grafo de dependências do doc 19 §2; chamadas ao Windows e ao SimConnect exigem blocos `unsafe`, restritos a módulos marcados. O SDK oficial da Anthropic para Rust está em beta e traz um runtime assíncrono: o adaptador de IA usa HTTPS direto, exceção registrada aqui pelo critério de memória.
+
+## ADR-0021 — Voz: sherpa-onnx em processo sob demanda; Parakeet (EN), FastConformer (PT) e Supertonic 2
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24). Substitui os itens 1 e 2 do ADR-0016 (motores de STT e TTS); os itens 3 a 5 continuam. **Pendência do proprietário:** licença não comercial do modelo de português (abaixo).
+- **Contexto:** voz local, gratuita e com pouca RAM. O ADR-0016 deixava a escolha final para um teste comparativo, agora feito.
+- **Alternativas medidas:** STT: Parakeet 110M, Moonshine base e tiny, Kroko, Vosk small e Whisper base (inglês); FastConformer e Whisper base (português). TTS: Supertonic 2 e 3, Piper.
+- **Medição** (máquina de desenvolvimento, 2026-12-24; 24 áudios sintéticos por idioma, 8 frases ATC; item crítico = dígito, milhar, decimal, lado da pista ou letra fonética; tempos sob carga, só para comparação):
+
+  | STT | Pico de memória | Itens críticos, áudio limpo | Com ruído de rádio | Licença do modelo |
+  |---|---|---|---|---|
+  | **Parakeet 110M EN + vocabulário** | ~230 MB | 183/189 | 173/189 | CC BY 4.0 |
+  | Moonshine base EN | 351 MB | 181/189 | 169/189 | MIT |
+  | Whisper base EN | 370 MB | 179/189 | 168/189 | MIT |
+  | Kroko EN | 170 MB | 164/189 | 159/189 | CC BY-SA |
+  | **FastConformer PT + vocabulário** | ~225 MB | 137/147 | 129/147 | **CC BY-NC 4.0** |
+  | Whisper base PT | 368 MB | 114/147 | 82/147 | MIT |
+
+  | TTS | Pico de memória | Vozes | Licença |
+  |---|---|---|---|
+  | **Supertonic 2** | ~200 MB | 10, as mesmas em EN e PT | OpenRAIL (modelo), MIT (pacote) |
+  | Supertonic 3 | ~264 MB | 10 | OpenRAIL |
+  | Piper | ~166 MB | 904 EN; 1 por modelo em PT | CC BY 4.0 / CC0; o fonetizador saiu da sherpa-onnx 2.x |
+
+  STT e TTS juntos no mesmo processo: pico de 371 MB (EN) e 408 MB (PT).
+- **Decisão:**
+  1. Um executável separado, `atc-voice.exe`, com a biblioteca sherpa-onnx (Apache-2.0) carregada em tempo de execução. Nasce no primeiro uso, carrega só o idioma ativo e **termina depois de 90 s sem fala**, devolvendo toda a memória.
+  2. STT com busca `modified_beam_search` e vocabulário do turno (estações, vias, indicativo, termos do idioma), pontuação 1,5, **sem dígitos** na lista: com dígitos, os modelos entraram em repetição perigosa.
+  3. TTS Supertonic 2, 5 passos. A variedade de vozes vem de voz × velocidade × leve mudança de tom, fixas por estação.
+  4. O efeito de rádio vai só na saída; o microfone vai limpo para o STT (o filtro reduziu o acerto de todos os modelos).
+  5. Modelos e biblioteca são baixados pelo usuário, do endereço oficial, com SHA-256 conferido. Nada disso entra no repositório.
+- **Justificativa:** o melhor acerto por MB nos dois idiomas; uma só biblioteca para tudo; memória ocupada só enquanto se fala.
+- **Consequências:** a primeira fala depois do silêncio espera a carga do modelo (~2 s, medido sob carga); o carregamento começa quando o botão de falar desce. O modelo de português **não pode ser usado comercialmente**; o alternativo livre medido (Whisper base) acerta bem menos. Voz humana real não foi testada: os áudios da medição são sintéticos.
+- **Emenda (2026-12-25), medido no processo pronto:** 183 MB com o reconhecimento carregado, 297 MB com reconhecimento e fala, 424 MB depois do primeiro uso, 0 depois de fechar. Carga de 2,5 a 6 s para ouvir e 1,6 a 3,2 s para falar, com a máquina ocupada, acima dos ~2 s previstos: o app aquece a voz ao iniciar a sessão, ao trocar de frequência e quando falta cotejar. O vocabulário do turno leva só nomes próprios (estações, fixos, procedimentos): com termos comuns, o reconhecedor cortava o indicativo. Download: 227 MB (inglês), 226 MB (português), 333 MB (os dois).
+
+## ADR-0022 — Persistência da v0.1: arquivos JSON por aeroporto e por voo, sem SQLite
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24) para a v0.1. Suspende o ADR-0018 até existir a extração mundial (Fase 2), quando o SQLite volta a ser avaliado.
+- **Contexto:** a v0.1 guarda poucos aeroportos (os visitados), configurações e o histórico de cada voo.
+- **Alternativas:** SQLite com quatro arquivos (ADR-0018); arquivos JSON.
+- **Decisão:** pastas separadas, uma por origem: `airports/<ICAO>.json` (só dado do simulador, escrito só pela leitura do Facilities), `settings.json` (usuário), `flights/*.jsonl` (histórico) e `audit.jsonl` (auditoria). Gravação atômica. Esquema diferente ou arquivo ilegível → o aeroporto é lido de novo do simulador; nunca se migra nem se conserta dado do simulador.
+- **Justificativa:** o volume cabe em arquivos pequenos; evita uma biblioteca em C e um cache de banco na memória; a separação física exigida pelos ADR-0001 e ADR-0002 continua, por pasta.
+- **Consequências:** não há consulta entre aeroportos além da lista de referências em memória. Nenhum desses arquivos vai para o repositório.
+- **Emenda (2026-12-25):** a raiz é `%LOCALAPPDATA%\ATC-AI`, por usuário e fora da pasta do programa, para o app funcionar também instalado em pasta sem permissão de escrita. As vozes ficam ao lado do executável quando dá para gravar lá; senão, em `voice`, na mesma raiz.
+- **Emenda 2 (2026-12-25):** a conversa do voo só é gravada em `flights` se o usuário ligar a opção (vem desligada), e há um botão que apaga as gravadas; a auditoria nunca leva a fala. No MSFS, sem auditoria gravável nenhum comando é enviado e o app só ouve; na demonstração, a auditoria passa para a memória. Um segundo app aberto grava em `audit-2.jsonl`. Cada janela aberta mantém um arquivo `<id>.aberto`: encontrado na abertura seguinte sem dono, ele revela um encerramento anormal, que vai para `falhas.log`. Nas configurações, um valor desconhecido zera só o próprio campo, e campos desconhecidos são preservados ao salvar.
+
+## ADR-0023 — v0.1 como fatia vertical, com simulador de demonstração embutido
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24), autorizada pela executora ("dê início à programação", "autonomia para fazer tudo"). Altera a ordem do doc 17: em vez de completar uma fase por vez, a v0.1 atravessa as Fases 1 a 6 no mínimo necessário para um voo completo.
+- **Contexto:** o MSFS 2020 não está instalado na máquina de desenvolvimento. Sem uma fonte de voo, nada operacional seria testável até a integração final.
+- **Alternativas:** seguir o roadmap fase a fase; gravar e reproduzir voos reais; simulador de demonstração sintético.
+- **Decisão:** um simulador de demonstração, com aeroportos **fictícios** gerados por código, implementa a mesma interface do SimConnect. Serve de demonstração para o usuário e de base para o teste automático do voo completo, com tempo acelerado. A janela mostra sempre, e com destaque, que se trata de demonstração.
+- **Justificativa:** o ADR-0001 fica preservado: os aeroportos fictícios nunca se misturam aos dados do MSFS (códigos `ZZ..`, só no modo de demonstração).
+- **Consequências:** passar nos testes de demonstração **não** prova a compatibilidade com o MSFS 2020. As validações no simulador real dos docs 03, 05, 06 e 07 continuam abertas e são pré-requisito para chamar a v0.1 de utilizável com o MSFS.
+
+## ADR-0024 — Janela: Slint com renderizador por software
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-24). O uso da licença gratuita da Slint fica sujeito à concordância do proprietário no Pull Request.
+- **Contexto:** a janela fica aberta durante todo o voo, ao lado do simulador, que já ocupa a GPU e a memória.
+- **Alternativas:** egui (OpenGL); Slint (renderizador por software); WPF (ADR-0014); Win32/Direct2D escrito à mão.
+- **Medição** (máquina de desenvolvimento, 2026-12-24, protótipos equivalentes com 30 linhas de texto, um campo e um botão, build `release`):
+
+  | | egui 0.38 + OpenGL | Slint 1.19 por software |
+  |---|---|---|
+  | Memória privada | 47,5 MB | 5,3 MB |
+  | Working set privado | 27,6 MB | 4,7 MB |
+  | CPU em repouso | 0,16 a 0,31 % de um núcleo | 0 % |
+  | Executável | 5,0 MB | 9,9 MB |
+
+  Ressalva: medido com a sessão do Windows bloqueada e sem interação; repetir com o app completo.
+- **Decisão:** Slint, com `renderer-software` e `winit`. O mapa é desenhado com o elemento `Path` do próprio renderizador. A janela fica num crate próprio (`atc-ui`), que só conhece `UiModel` e `UiCommand`: trocar de biblioteca não toca o resto.
+- **Justificativa:** cerca de um nono da memória e nenhum uso da GPU, que é do simulador.
+- **Consequências:** licença "Royalty-free Desktop, Mobile, and Web Applications License 2.0" da Slint: gratuita, exige o componente `AboutSlint` numa tela "Sobre" acessível pelo menu principal. Compilar a janela do zero leva perto de 9 minutos na máquina de desenvolvimento.
+
+## ADR-0025 — v0.2 construída sem o simulador real
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-25), a pedido da executora: ela tem o MSFS 2020, ainda não consegue testar dentro do jogo e pediu para levar o projeto até o máximo possível sem isso. O proprietário pode revogar no Pull Request.
+- **Contexto:** o doc 17 §4A mandava fazer o protocolo P1 no simulador antes de novas funções. Sem data para isso, o projeto ficaria parado.
+- **Alternativas:** esperar o simulador; só corrigir defeitos; construir o que o simulador de demonstração consegue provar.
+- **Decisão:** a terceira, conforme o doc 20. O primeiro pacote é um gravador dos pacotes crus da `SimConnect.dll`, para que uma visita de minutos ao jogo permita achar e corrigir erros de leitura aqui, sem o jogo. O que depende do simulador nasce desligado no modo MSFS ou marcado como não verificado.
+- **Justificativa:** a maior parte dos requisitos em aberto (tráfego e sequência, STAR, velocidade, esperas, táxi passo a passo, listas de verificação, retomada) é regra do motor, e se prova no simulador de demonstração.
+- **Consequências:** cresce o volume de código que o MSFS real pode desmentir (R-11). Nenhum gate do doc 17 é dado como cumprido. Gravações contêm conteúdo do simulador e a posição do voo: ficam no computador do usuário e nunca vão para o repositório.
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.
@@ -205,7 +297,6 @@ Preferências citadas no master prompt são hipóteses a investigar, não decis�
 |---|---|---|
 | Navdata de terceiros instalado como pacote do simulador (Q-13) | R02 sugere aceitar com rótulo `TERCEIROS_NO_SIMULADOR` | Proprietário |
 | Risco do EULA do SDK, cláusula 1.7 (R-09) | — | Proprietário |
-
-Decididos ou propostos desde a pesquisa: banco de dados local (ADR-0018), tráfego externo e injeção (ADR-0019), STT, TTS e efeitos de rádio (ADR-0016), linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
 | Licença do projeto | — | Proprietário (ver `LICENSE-STATUS.md`) |
-| Sequência final das fases 1–9 | Sequência de referência do master prompt, seção 19.4 | Fase 0 — roadmap |
+
+Decididos desde a pesquisa: linguagem e plataforma (ADR-0020, no lugar do ADR-0014), janela (ADR-0024), STT e TTS (ADR-0021, no lugar dos itens 1 e 2 do ADR-0016; os efeitos de rádio continuam no ADR-0016), persistência da v0.1 (ADR-0022; o ADR-0018 está suspenso), ordem das fases (ADR-0023 e doc 17), tráfego externo e injeção (ADR-0019), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).

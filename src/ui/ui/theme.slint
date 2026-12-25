@@ -1,0 +1,342 @@
+import { ScrollView } from "std-widgets.slint";
+
+export global T {
+    in-out property <float> scale: 1;
+    out property <color> bg: #0E1116;
+    out property <color> panel: #161B22;
+    out property <color> line: #262D36;
+    out property <color> text: #D7DCE2;
+    out property <color> dim: #8791A0;
+    out property <color> amber: #E0A526;
+    out property <color> paper: #E9E2CF;
+    out property <color> ink: #1B1B1B;
+    out property <color> paper-line: #A79F88;
+    out property <color> paper-dim: #5C5748;
+    out property <color> green: #2E9E5B;
+    out property <color> red: #D5473F;
+    out property <color> cyan: #4FB3D9;
+    out property <string> digits: "Bahnschrift";
+    pure public function f(n: float) -> length { return n * 1px * root.scale; }
+}
+
+export component Txt inherits Text {
+    color: T.text;
+    font-family: "Segoe UI";
+    font-size: T.f(13);
+    vertical-alignment: center;
+}
+
+export component Num inherits Txt {
+    font-family: T.digits;
+}
+
+/// 0 pending (empty circle), 1 right (tick), 2 wrong (cross), 3 information (nothing), 4 warning (triangle).
+export component Mark inherits Rectangle {
+    in property <int> kind;
+    in property <color> ink: T.ink;
+    width: T.f(16);
+    height: T.f(16);
+    if root.kind == 0: Rectangle {
+        width: T.f(13);
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 1.5px;
+        border-color: root.ink;
+    }
+    if root.kind == 1: Path {
+        width: 100%; height: 100%;
+        viewbox-width: 16; viewbox-height: 16;
+        commands: "M 2 8.5 L 6.3 13 L 14 3.5";
+        stroke: T.green; stroke-width: T.f(2.6);
+    }
+    if root.kind == 2: Path {
+        width: 100%; height: 100%;
+        viewbox-width: 16; viewbox-height: 16;
+        commands: "M 3 3 L 13 13 M 13 3 L 3 13";
+        stroke: T.red; stroke-width: T.f(2.6);
+    }
+    if root.kind == 4: Path {
+        width: 100%; height: 100%;
+        viewbox-width: 16; viewbox-height: 16;
+        commands: "M 8 1 L 15.5 15 L 0.5 15 Z M 7.2 5.5 L 7.2 10.5 L 8.8 10.5 L 8.8 5.5 Z M 7.2 11.8 L 7.2 13.4 L 8.8 13.4 L 8.8 11.8 Z";
+        fill: root.ink; fill-rule: evenodd;
+    }
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <color> fill: T.line;
+    in property <color> ink: T.text;
+    in property <length> size: T.f(13);
+    in property <bool> enabled: true;
+    in property <bool> bold;
+    /// Radio-button look for a group of options.
+    in property <bool> option;
+    in property <bool> selected;
+    /// Long text continues on another line.
+    in property <bool> wraps;
+    callback clicked;
+    min-height: root.wraps ? max(T.f(28), lay.preferred-height + T.f(8)) : T.f(28);
+    min-width: root.wraps ? 0px : lay.min-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 3px;
+    background: ta.pressed ? root.fill.darker(20%) : ta.has-hover && root.enabled ? root.fill.brighter(20%) : root.fill;
+    border-width: fs.has-focus ? 2px : root.selected ? 1px : 0px;
+    border-color: fs.has-focus ? T.text : T.amber;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                if (!e.repeat) { root.clicked(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    lay := HorizontalLayout {
+        padding-left: T.f(10); padding-right: T.f(10);
+        spacing: T.f(6);
+        alignment: center;
+        if root.option: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: T.f(10); height: T.f(10);
+                border-radius: self.width / 2;
+                border-width: 1px;
+                border-color: root.ink;
+                if root.selected: Rectangle {
+                    width: T.f(6); height: T.f(6);
+                    border-radius: self.width / 2;
+                    background: T.amber;
+                }
+            }
+        }
+        Txt {
+            text: root.text;
+            color: root.ink;
+            font-size: root.size;
+            font-weight: root.bold ? 700 : 400;
+            wrap: root.wraps ? word-wrap : no-wrap;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Options inherits HorizontalLayout {
+    in property <[string]> labels;
+    in property <int> current;
+    callback picked(int);
+    spacing: T.f(6);
+    alignment: start;
+    for l[i] in root.labels: Btn {
+        text: l;
+        option: true;
+        selected: i == root.current;
+        clicked => { root.picked(i); }
+    }
+}
+
+export component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled;
+    min-height: T.f(26);
+    min-width: lay.min-width;
+    border-radius: 3px;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: T.text;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(); }
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                if (!e.repeat) { root.toggled(); }
+                return accept;
+            }
+            reject
+        }
+    }
+    lay := HorizontalLayout {
+        padding-left: T.f(4);
+        spacing: T.f(8);
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: T.f(18); height: T.f(18);
+                border-width: 1px;
+                border-color: T.dim;
+                border-radius: 2px;
+                background: T.bg;
+                if root.checked: Mark { kind: 1; }
+            }
+        }
+        Txt { text: root.text; }
+    }
+    ta := TouchArea { clicked => { root.toggled(); } }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> hint;
+    in property <bool> secret;
+    in property <string> font: "Segoe UI";
+    in property <length> size: T.f(13);
+    out property <bool> editing: input.has-focus;
+    /// Typed by the person, not set by the program.
+    callback edited;
+    /// Enter.
+    callback accepted;
+    /// Enter, or the field lost the focus.
+    callback committed;
+    min-height: T.f(28);
+    min-width: T.f(60);
+    vertical-stretch: 0;
+    background: T.bg;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? T.text : T.dim.transparentize(0.4);
+    border-radius: 3px;
+    clip: true;
+    forward-focus: input;
+    public function leave() { input.clear-focus(); }
+    accessible-role: text-input;
+    accessible-label: root.hint;
+    accessible-value: root.secret ? "" : root.text;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    if input.text == "": Txt {
+        x: T.f(8);
+        width: parent.width - T.f(16);
+        text: root.hint;
+        color: T.dim;
+        overflow: elide;
+    }
+    input := TextInput {
+        accessible-role: none;
+        x: T.f(8);
+        width: parent.width - T.f(16);
+        height: 100%;
+        single-line: true;
+        vertical-alignment: center;
+        color: T.text;
+        font-family: root.font;
+        font-size: root.size;
+        input-type: root.secret ? InputType.password : InputType.text;
+        selection-background-color: T.cyan;
+        selection-foreground-color: T.bg;
+        edited => { root.edited(); }
+        accepted => { root.committed(); root.accepted(); }
+        changed has-focus => { if (!self.has-focus) { root.committed(); } }
+    }
+}
+
+/// Hold to talk, with the mouse or with the space bar.
+export component Ptt inherits Rectangle {
+    in property <string> text;
+    in property <string> key;
+    in property <color> accent;
+    callback down;
+    callback up;
+    property <bool> space;
+    property <bool> held: ta.pressed || root.space;
+    changed held => { if (self.held) { root.down(); } else { root.up(); } }
+    min-height: T.f(34);
+    min-width: lay.min-width;
+    horizontal-stretch: 0;
+    border-radius: 3px;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? T.text : root.accent;
+    background: root.held ? root.accent : T.panel;
+    accessible-role: button;
+    accessible-label: root.text;
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") {
+                if (!e.repeat) { root.space = true; }
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if (e.text == " ") { root.space = false; return accept; }
+            reject
+        }
+        changed has-focus => { if (!self.has-focus) { root.space = false; } }
+    }
+    lay := HorizontalLayout {
+        padding-left: T.f(10); padding-right: T.f(10);
+        spacing: T.f(8);
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: T.f(10); height: T.f(10);
+                border-radius: self.width / 2;
+                border-width: 2px;
+                border-color: root.held ? T.bg : root.accent;
+                background: root.held ? T.bg : transparent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Txt {
+                text: root.held ? "Falando…" : root.text;
+                color: root.held ? T.bg : T.text;
+                font-weight: 700;
+                font-size: T.f(12);
+            }
+            if root.key != "": Txt {
+                text: root.key;
+                color: root.held ? T.bg : T.dim;
+                font-size: T.f(10);
+            }
+        }
+    }
+    ta := TouchArea { }
+}
+
+/// Scrolling column that also obeys Page Up and Page Down.
+export component KeyScroll inherits Rectangle {
+    in property <length> spacing;
+    /// Reachable with Tab, for a column without controls inside.
+    in property <bool> tab-stop;
+    public function page(direction: float) {
+        view.content-y = min(0px, max(view.visible-height - view.content-height, view.content-y + direction * view.visible-height * 0.8));
+    }
+    vertical-stretch: 1;
+    min-height: 0px;
+    fs := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: root.tab-stop;
+        key-pressed(e) => {
+            if (e.text == Key.PageDown) { root.page(-1); return accept; }
+            if (e.text == Key.PageUp) { root.page(1); return accept; }
+            reject
+        }
+        view := ScrollView {
+            width: 100%;
+            height: 100%;
+            VerticalLayout {
+                width: view.visible-width;
+                padding-right: T.f(10);
+                spacing: root.spacing;
+                alignment: start;
+                @children
+            }
+        }
+    }
+    if fs.has-focus: Rectangle { border-width: 2px; border-color: T.text; border-radius: 3px; }
+}

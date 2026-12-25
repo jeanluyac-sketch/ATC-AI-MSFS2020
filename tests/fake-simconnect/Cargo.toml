@@ -1,0 +1,16 @@
+[package]
+name = "fake-simconnect"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+atc-contracts.workspace = true
+atc-sim.workspace = true
+libloading.workspace = true
