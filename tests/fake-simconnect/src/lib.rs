@@ -160,6 +160,10 @@ impl Fake {
             }
             "plan" => self.plan = rest.to_owned(),
             "event" | "file" => {
+                if key == "Sim" {
+                    self.vars
+                        .insert("SIM STATE".into(), value.parse().unwrap_or(1.0));
+                }
                 let Some(&event) = self.subscribed.get(key) else {
                     return self.log.push(format!("not subscribed: {key}"));
                 };
@@ -351,7 +355,11 @@ impl Fake {
             let p = Packet::new(1).u32(1).u32(self.sent).u32(4).done();
             return self.queue.push_back(p);
         }
-        let lines = self.facilities.get(&define).cloned().unwrap_or_default();
+        let Some(lines) = self.facilities.get(&define).cloned() else {
+            // UNRECOGNIZED_ID: nothing of the definition was accepted.
+            let p = Packet::new(1).u32(3).u32(self.sent).u32(2).done();
+            return self.queue.push_back(p);
+        };
         let mut unique = 100;
         self.send_node(&lines, request, (0, 0), &mut unique, icao);
         self.queue.push_back(Packet::new(29).u32(request).done());
@@ -416,7 +424,8 @@ impl Fake {
                     i += len;
                 } else {
                     let value = field(&node, row, &lines[i], icao);
-                    let value = match (self.script.text.get(&format!("{node}.{}", lines[i])), value) {
+                    let value = match (self.script.text.get(&format!("{node}.{}", lines[i])), value)
+                    {
                         (Some(raw), Str(_, n) | Bytes(_, n)) => Bytes(raw.clone(), n),
                         (_, value) => self.announced(&node, &lines[i]).map_or(value, I32),
                     };
@@ -701,9 +710,10 @@ export! {
     SimConnect_RequestSystemState(request: u32, name: *const c_char) {
         let mut f = fake();
         let plan = if string(name) == "FlightPlan" { f.plan.clone() } else { String::new() };
+        let running = f.vars.get("SIM STATE").map_or(1, |v| *v as u32);
         let (hr, ok) = f.call("request_state");
         if ok {
-            f.queue.push_back(Packet::new(15).u32(request).u32(1).u32(0).str(&plan, 260).done());
+            f.queue.push_back(Packet::new(15).u32(request).u32(running).u32(0).str(&plan, 260).done());
         }
         hr
     };
