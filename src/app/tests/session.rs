@@ -49,6 +49,26 @@ fn whole_flight_in_the_other_profiles() {
     fly(0, Profile::DeceaPt);
 }
 
+#[test]
+fn stations_have_one_portuguese_name_everywhere() {
+    let settings = Settings {
+        profile: Profile::DeceaPt,
+        ..Settings::default()
+    };
+    let mut b = Bench::demo(0, Deps::default(), settings);
+    b.until(200.0, |b| b.s.model().strips.len() > 1);
+    let m = b.s.model();
+    let active = m.active.unwrap().name;
+    assert_eq!(active, "Solo Aurora");
+    assert_eq!(m.radios[0].station.as_ref(), Some(&active));
+    assert!(m.strips.iter().any(|s| s.station == active));
+    assert!(b.count(&Speaker::Atc { station: active }) > 0);
+    for english in ["Aurora Ground", "Aurora Clearance", "Aurora Tower"] {
+        assert!(!b.text().contains(english), "{}", b.text());
+        assert!(!format!("{:?}{:?}", m.strips, m.radios).contains(english));
+    }
+}
+
 /// The person talks and accepts what the copilot proposes; the aircraft obeys all the same.
 #[test]
 fn a_person_flies_it_with_the_cue_cards() {
@@ -194,7 +214,7 @@ fn stop_silences_and_blocks_in_the_same_step() {
 }
 
 /// The demo aircraft behind another door: it accepts commands and ignores them.
-struct Deaf(DemoSim);
+struct Deaf(DemoSim, Vec<String>);
 
 impl SimLink for Deaf {
     fn poll(&mut self, now: f64, out: &mut Vec<SimEvent>) {
@@ -206,11 +226,14 @@ impl SimLink for Deaf {
     fn execute(&mut self, _: &ApprovedCommand) -> Result<(), String> {
         Ok(())
     }
+    fn warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.1)
+    }
 }
 
 #[test]
 fn a_radio_that_does_not_change_is_reported_after_three_seconds() {
-    let link = Box::new(Deaf(DemoSim::new(0)));
+    let link = Box::new(Deaf(DemoSim::new(0), vec!["Aviso do simulador.".into()]));
     let mut b = Bench::new(Session::new(link, Deps::default(), Settings::default()));
     b.run(2.0);
     let m = b.s.model();
@@ -222,6 +245,15 @@ fn a_radio_that_does_not_change_is_reported_after_three_seconds() {
     assert!(!b.has("não confirmou"));
     b.run(1.0);
     assert!(b.has("O simulador não confirmou"), "{}", b.text());
+    let alerts = |b: &Bench| {
+        b.s.model()
+            .alerts
+            .contains(&"Aviso do simulador.".to_string())
+    };
+    b.run(15.0);
+    assert!(alerts(&b));
+    b.run(15.0);
+    assert!(!alerts(&b) && b.has("Aviso do simulador."));
 }
 
 #[test]

@@ -15,12 +15,13 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use atc_airport::{Airport, Airports};
-use atc_contracts::atc::{LogLine, Origin, Profile, Speaker};
+use atc_contracts::atc::{Lang, LogLine, Origin, Profile, Speaker};
 use atc_contracts::guard::Guard;
 use atc_contracts::raw::RawAirport;
 use atc_contracts::sim::{AircraftState, FlightPlan, Hz, Radios, SimEvent, SimLink, TrafficTarget};
 use atc_contracts::ui::{Conn, MapModel, MemoryUse, Proposal, PttBinding, PttKind, Settings};
 use atc_engine::{Engine, EngineConfig, Output, Pm, PmAct, PmConfig, TxFrom, World};
+use atc_phrase::station_name;
 use atc_sim::demo::DemoSim;
 use atc_sim::simconnect::MsfsLink;
 
@@ -38,6 +39,8 @@ const MAX_STEP_S: f64 = 0.25;
 const MAX_GAP_S: f64 = 10.0;
 const MAX_LOG: usize = 200;
 const ALERT_S: f64 = 15.0;
+/// What the simulator link has to say takes longer to read.
+const WARNING_S: f64 = 30.0;
 const MEMORY_EVERY_S: f64 = 5.0;
 /// The nearest airport is looked for among tens of thousands.
 const NEAREST_EVERY_S: f64 = 5.0;
@@ -419,7 +422,7 @@ impl Session {
     fn act(&mut self, acts: Vec<PmAct>) {
         for act in acts {
             match act {
-                PmAct::Intercom(t) => self.say_intercom(&t),
+                PmAct::Intercom(t) => self.say_intercom(&self.local(&t)),
                 _ if self.guard.stopped() => {}
                 PmAct::Propose(cmd) => self.propose(cmd),
                 PmAct::Transmit(t) if self.talk.relay.is_some() => self.relay(t),
@@ -436,7 +439,7 @@ impl Session {
             } = o
             {
                 let who = Speaker::Atc {
-                    station: station.name.clone(),
+                    station: station_name(station, self.profile),
                 };
                 self.write(who, Some(station.freq), &rendered.written);
                 self.say_station(station, rendered.spoken.clone());
@@ -454,6 +457,13 @@ impl Session {
             Link::None => {}
             Link::Demo(l) => l.poll(self.scene.now, &mut events),
             Link::Sim(l) => l.poll(self.scene.now, &mut events),
+        }
+        let warnings = match &mut self.link {
+            Link::Sim(l) => l.warnings(),
+            _ => vec![],
+        };
+        for w in warnings {
+            self.notify_for(&w, WARNING_S);
         }
         for e in events {
             self.on_event(e);
@@ -611,9 +621,30 @@ impl Session {
     }
 
     /// Shown on top for a while and kept in the conversation.
+    /// Station names of the data, "Aurora Tower", as the profile says them, "Torre Aurora".
+    fn local(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        if self.profile.lang() == Lang::Pt {
+            for s in self
+                .scene
+                .airports
+                .loaded()
+                .iter()
+                .flat_map(|a| &a.stations)
+            {
+                out = out.replace(&s.name, &station_name(s, self.profile));
+            }
+        }
+        out
+    }
+
     fn notify(&mut self, text: &str) {
+        self.notify_for(text, ALERT_S);
+    }
+
+    fn notify_for(&mut self, text: &str, seconds: f64) {
         self.write(Speaker::System, None, text);
-        let until = self.real.unwrap_or(0.0) + ALERT_S;
+        let until = self.real.unwrap_or(0.0) + seconds;
         self.alerts.retain(|a| a.0 != text);
         self.alerts.push((text.into(), until));
     }

@@ -3,15 +3,22 @@
 use std::sync::Arc;
 
 use atc_airport::{Resolution, TaxiRoute};
+use atc_contracts::atc::Station;
 use atc_contracts::geo::{bearing_true, diff180, distance_nm, norm360};
 use atc_contracts::ui::{AircraftSummary, MapModel, MapOverlay, UiModel, UiRadio, UiStation};
 use atc_engine::{PilotTx, TxFrom};
+use atc_phrase::station_name;
 
 use super::Session;
 
 impl Session {
     pub fn model(&self) -> UiModel {
         let view = self.engine.view();
+        let named = |s| self.named(s);
+        let mut strips = view.strips;
+        for s in &mut strips {
+            s.station = self.local(&s.station);
+        }
         let world = self.scene.world();
         let near = self.scene.near();
         let map = near.map(|a| {
@@ -50,10 +57,16 @@ impl Session {
             memory: self.memory,
             callsign: view.callsign,
             phase: view.phase,
-            active: view.active,
-            expected: view.expected,
-            strips: view.strips,
+            active: view.active.map(named),
+            expected: view.expected.map(named),
+            strips,
         }
+    }
+
+    /// The window compares names, so everything in the model uses this form.
+    fn named(&self, s: Station) -> Station {
+        let name = station_name(&s, self.profile);
+        Station { name, ..s }
     }
 
     pub(super) fn list_devices(&mut self) {
@@ -97,9 +110,12 @@ impl Session {
             let (station, status) = match resolve(r.index) {
                 _ if !(r.available && r.status_ok) => (None, UiStation::Off),
                 Some(Resolution::Resolved { station, .. }) => {
-                    (Some(station.name), UiStation::Resolved)
+                    (Some(self.named(station).name), UiStation::Resolved)
                 }
-                Some(Resolution::Ambiguous(who)) => (None, UiStation::Ambiguous(who)),
+                Some(Resolution::Ambiguous(who)) => {
+                    let who = who.into_iter().map(|s| self.named(s));
+                    (None, UiStation::Ambiguous(who.collect()))
+                }
                 Some(Resolution::Unknown(_)) | None => (None, UiStation::Unknown),
             };
             UiRadio {

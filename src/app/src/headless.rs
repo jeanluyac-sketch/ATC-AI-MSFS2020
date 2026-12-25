@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use atc_app::memory;
 use atc_app::session::{Deps, Heard, LocalVoice, Session, Voice};
+use atc_app::store::Store;
 use atc_contracts::atc::{LogLine, Profile, Speaker};
 use atc_contracts::ui::{Settings, UiCommand, VoiceStatus};
 
@@ -136,5 +137,22 @@ pub fn memory(data: Option<&Path>) -> Result<(), String> {
     }
     let pid = voice.pid().ok_or("O programa de voz não abriu.")?;
     show("atc-voice", memory::of(pid)?);
+    Ok(())
+}
+
+/// Only listens. The same text goes to the terminal and to a file the user can send.
+pub fn msfs_report(seconds: u32, data: Option<&Path>) -> Result<(), String> {
+    let settings = data.map(|d| Store::open(d.into()).settings());
+    let path = settings.and_then(|s| s.simconnect_path);
+    let text = atc_sim::simconnect::report(path.as_deref().map(Path::new), seconds, &mut |p| {
+        eprintln!("{p}");
+    });
+    println!("{text}");
+    let file = data.ok_or("Não encontrei a pasta de dados.")?;
+    std::fs::write(file.join("msfs-report.txt"), &text)
+        .map_err(|_| "Não consegui gravar o relatório em arquivo.")?;
+    println!(
+        "Gravado em msfs-report.txt, na pasta de dados do aplicativo (%LOCALAPPDATA%\\ATC-AI)."
+    );
     Ok(())
 }

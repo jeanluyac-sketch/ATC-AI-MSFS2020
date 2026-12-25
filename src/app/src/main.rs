@@ -29,12 +29,16 @@ atc-ai: controle de tráfego aéreo por voz para o MSFS 2020. Somente para simul
       --seed N                  outro voo (0, 1, 2...)
       --profile icao|faa|br     fraseologia
       --voice-loop              cada fala da tripulação passa pela voz e volta por reconhecimento
+  atc-ai --msfs-report [segundos]
+                          escuta o MSFS sem comandar nada e grava um relatório de diagnóstico
   atc-ai --memory         mostra a memória usada pelo aplicativo e pela voz
   atc-ai --help           mostra esta ajuda";
 
 /// Period of the session, and the shortest time between two models.
 const STEP: Duration = Duration::from_millis(50);
 const PUBLISH: Duration = Duration::from_millis(100);
+/// How long the report listens to the simulator.
+const REPORT_S: u32 = 30;
 
 fn main() -> ExitCode {
     console::attach();
@@ -56,6 +60,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Mode::Memory => headless::memory(dir.as_deref()),
+        Mode::Report(seconds) => headless::msfs_report(seconds, dir.as_deref()),
         Mode::Headless(options) => headless::fly(&options, dir.as_deref()),
         Mode::Window { demo } => window(demo),
     };
@@ -71,6 +76,7 @@ fn main() -> ExitCode {
 enum Mode {
     Help,
     Memory,
+    Report(u32),
     Window { demo: bool },
     Headless(headless::Options),
 }
@@ -79,11 +85,18 @@ fn parse(args: &[String]) -> Result<Mode, String> {
     let mut mode = None;
     let mut options = headless::Options::default();
     let mut only_headless = false;
-    let mut args = args.iter();
+    let mut args = args.iter().peekable();
     while let Some(a) = args.next() {
         let new = match a.as_str() {
             "--help" | "-h" => return Ok(Mode::Help),
             "--memory" => Mode::Memory,
+            "--msfs-report" => match args.next_if(|n| !n.starts_with('-')) {
+                None => Mode::Report(REPORT_S),
+                Some(n) => {
+                    let n = n.parse().ok().filter(|n| (1..=600).contains(n));
+                    Mode::Report(n.ok_or("--msfs-report aceita de 1 a 600 segundos.")?)
+                }
+            },
             "--demo" => Mode::Window { demo: true },
             "--headless-demo" => Mode::Headless(headless::Options::default()),
             option => {
@@ -266,12 +279,16 @@ mod tests {
             (o.seed, o.profile, o.voice_loop),
             (3, Profile::DeceaPt, false)
         );
+        assert!(matches!(mode("--msfs-report"), Ok(Mode::Report(REPORT_S))));
+        assert!(matches!(mode("--msfs-report 5"), Ok(Mode::Report(5))));
         for bad in [
             "--seed 1",
             "--headless-demo --seed x",
             "--headless-demo --profile",
             "--demo --memory",
             "--what",
+            "--msfs-report x",
+            "--msfs-report 0",
         ] {
             assert!(mode(bad).is_err(), "{bad}");
         }

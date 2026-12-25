@@ -7,7 +7,7 @@ use atc_contracts::guard::{
 use atc_contracts::sim::{FlightPlan, Hz, SimLink};
 use atc_contracts::ui::{ApiKey, Proposal, PttKind, Settings, UiCommand};
 use atc_engine::TxFrom;
-use atc_phrase::{PmOrder, parse_intercom};
+use atc_phrase::{PmOrder, parse_intercom, station_name};
 
 use super::{Expect, Link, Session, Shown};
 use crate::ptt::Ptt;
@@ -244,7 +244,9 @@ impl Session {
                 .flat_map(|a| &a.stations);
             let expected = self.engine.view().expected.filter(|s| s.freq == hz);
             let who = expected.or_else(|| all.find(|s| s.freq == hz).cloned());
-            who.map_or(mhz(hz), |s| format!("{} ({})", mhz(hz), s.name))
+            who.map_or(mhz(hz), |s| {
+                format!("{} ({})", mhz(hz), station_name(&s, self.profile))
+            })
         };
         match cmd {
             SimCommand::SetActive { com, hz } => format!("Sintonizar {} no COM{com}", at(hz)),
