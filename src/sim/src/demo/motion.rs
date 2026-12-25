@@ -23,6 +23,8 @@ const AIM_M: f64 = 300.0;
 const GATE_NM: f64 = 10.0;
 /// Height above the airport to fly the approach before the glide path.
 const GATE_FT: f64 = 3000.0;
+/// Lowest height above the airport to wait for the glide path.
+const INTERCEPT_FT: f64 = 1500.0;
 const NM: f64 = 1852.0;
 const FT: f64 = 0.3048;
 
@@ -465,7 +467,11 @@ impl Motion {
             }
             Lateral::Approach(a) => {
                 speed = CLIMB_KT;
-                target = target.min(a.end.elev_ft + GATE_FT + self.bust_ft);
+                // Below this only the glide path takes it down, whatever was ordered.
+                let floor = (a.end.elev_ft + INTERCEPT_FT).max(terrain + 500.0);
+                target = target
+                    .min(a.end.elev_ft + GATE_FT + self.bust_ft)
+                    .max(floor);
                 let track = self.approach(a, &mut speed, &mut glide);
                 self.crab(track, wind)
             }
@@ -491,16 +497,25 @@ impl Motion {
         self.course = heading(ZERO, v);
         self.shift(add(ZERO, v, MPS * dt));
 
+        let mut landing = false;
         if let Some(Lateral::Approach(a)) = &self.lateral {
             let (end, cleared) = (a.end.clone(), a.cleared);
-            let (_, aside) = end.axis(self.end_local(&end));
+            let (along, aside) = end.axis(self.end_local(&end));
             let height = self.alt_ft - end.elev_ft;
-            let missed = !cleared || aside.abs() > 60.0;
-            if a.established && height <= 0.0 {
+            let over_runway = (0.0..end.length_m).contains(&along) && aside.abs() < 30.0;
+            landing = a.established && over_runway;
+            let missed = !cleared || aside.abs() > 60.0 || along > end.length_m / 2.0;
+            if landing && height <= 0.0 {
                 self.touch_down(&end);
             } else if a.established && missed && height <= DECISION_FT {
                 self.go_around(((end.elev_ft + GATE_FT) / 100.0).round() * 100.0);
             }
+        }
+        // The only ground reached from the air is a runway.
+        let lowest = self.world.terrain_ft(self.pos) + 1.0;
+        if !self.on_ground && !landing && self.alt_ft < lowest {
+            self.alt_ft = lowest;
+            self.vs_fpm = self.vs_fpm.max(0.0);
         }
     }
 
