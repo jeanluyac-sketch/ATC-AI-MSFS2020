@@ -3,12 +3,81 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::Duration;
 
 use atc_contracts::atc::Origin;
 use atc_contracts::geo::LatLon;
 use atc_contracts::sim::{FlightPlan, FlightRules, Waypoint};
 
-pub const MAX_PLN_BYTES: usize = 2 << 20;
+pub const MAX_PLN_BYTES: usize = 4 << 20;
+pub const MAX_WAYPOINTS: usize = 500;
+/// A plan is usually read within this time, so it arrives with the poll that asked for it.
+const WAIT: Duration = Duration::from_millis(30);
+/// After this long the file is slow, and polls stop waiting for it.
+const WAIT_FOR_S: f64 = 2.0;
+
+const TOO_BIG: &str = "o plano de voo tem mais de 4 MB";
+
+/// Reads plans in a thread of its own: the file may be big, or in a folder that answers slowly.
+pub(super) struct PlanReader {
+    ask: Sender<String>,
+    answers: Receiver<Result<FlightPlan, String>>,
+    /// When the file being read was asked for.
+    since: Option<f64>,
+    /// File to read next; only the newest matters.
+    next: Option<String>,
+}
+
+impl PlanReader {
+    /// Waits for the thread to start, which a DLL being loaded elsewhere can delay.
+    pub fn start() -> Self {
+        let (ask, asked) = mpsc::channel::<String>();
+        let (answer, answers) = mpsc::channel();
+        let (ready, started) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = ready.send(());
+            // Ends when the link is dropped.
+            for path in asked {
+                if answer.send(load(&path)).is_err() {
+                    break;
+                }
+            }
+        });
+        let _ = started.recv();
+        PlanReader {
+            ask,
+            answers,
+            since: None,
+            next: None,
+        }
+    }
+
+    pub fn want(&mut self, path: String) {
+        if !path.is_empty() {
+            self.next = Some(path);
+        }
+    }
+
+    /// The plan, when it is ready; waits a moment for a file that was just asked for.
+    pub fn poll(&mut self, now: f64) -> Option<Result<FlightPlan, String>> {
+        if self.since.is_none() {
+            // A dead thread shows up as a disconnected answer below.
+            let _ = self.ask.send(self.next.take()?);
+            self.since = Some(now);
+        }
+        let young = self.since.is_some_and(|t| now - t < WAIT_FOR_S);
+        let wait = if young { WAIT } else { Duration::ZERO };
+        let result = match self.answers.recv_timeout(wait) {
+            Err(RecvTimeoutError::Timeout) => return None,
+            Err(RecvTimeoutError::Disconnected) => Err("a leitura do arquivo falhou".into()),
+            Ok(r) => r,
+        };
+        self.since = None;
+        Some(result)
+    }
+}
 
 /// Reads the file the simulator named; only an absolute `.pln` path is opened.
 pub(super) fn load(path: &str) -> Result<FlightPlan, String> {
@@ -16,18 +85,23 @@ pub(super) fn load(path: &str) -> Result<FlightPlan, String> {
     if !p.is_absolute() || !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pln")) {
         return Err("o simulador não informou o caminho completo de um arquivo .PLN".into());
     }
+    let failed = |e| format!("não foi possível ler o plano de voo: {e}");
+    // Refused before reading; `take` covers a file that grows meanwhile.
+    if std::fs::metadata(p).map_err(failed)?.len() > MAX_PLN_BYTES as u64 {
+        return Err(TOO_BIG.into());
+    }
+    let file = std::fs::File::open(p).map_err(failed)?;
     let mut bytes = Vec::new();
-    std::fs::File::open(p)
-        // One byte more than the limit, so that parse_pln sees the excess.
-        .and_then(|f| f.take(MAX_PLN_BYTES as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("não foi possível ler o plano de voo: {e}"))?;
+    file.take(MAX_PLN_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
     parse_pln(&bytes)
 }
 
 /// Fields that are missing or malformed become `None`; only a file that is not a flight plan is an error.
 pub fn parse_pln(bytes: &[u8]) -> Result<FlightPlan, String> {
     if bytes.len() > MAX_PLN_BYTES {
-        return Err("plano de voo maior que 2 MB".into());
+        return Err(TOO_BIG.into());
     }
     let doc = without_comments(&String::from_utf8_lossy(bytes));
     let plan = element(&doc, "FlightPlan.FlightPlan")
@@ -39,6 +113,9 @@ pub fn parse_pln(bytes: &[u8]) -> Result<FlightPlan, String> {
     while let Some((attrs, body, after)) = split_element(rest, "ATCWaypoint") {
         let ident = value(body, "ICAOIdent").or_else(|| attribute(attrs, "id"));
         if let Some(id) = ident {
+            if waypoints.len() == MAX_WAYPOINTS {
+                return Err("o plano de voo tem mais de 500 pontos".into());
+            }
             let pos = value(body, "WorldPosition").and_then(|v| position(&v));
             waypoints.push(Waypoint { id, pos });
         }
@@ -209,6 +286,12 @@ mod tests {
             assert!(parse_pln(bad.as_bytes()).is_err(), "{bad}");
         }
         assert!(parse_pln(&vec![b' '; MAX_PLN_BYTES + 1]).is_err());
+        let many = |n| {
+            let points = "<ATCWaypoint id=\"A\"/>".repeat(n);
+            format!("<FlightPlan.FlightPlan>{points}</FlightPlan.FlightPlan>")
+        };
+        assert!(parse_pln(many(MAX_WAYPOINTS).as_bytes()).is_ok());
+        assert!(parse_pln(many(MAX_WAYPOINTS + 1).as_bytes()).is_err());
         // Any cut of a valid file must be handled without a panic.
         for end in 0..PLAN.len() {
             let _ = parse_pln(&PLAN.as_bytes()[..end]);

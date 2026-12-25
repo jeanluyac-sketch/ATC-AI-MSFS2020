@@ -12,8 +12,8 @@ use atc_contracts::guard::{
     SimCommand,
 };
 use atc_contracts::raw::{ProcKind, RawAirport};
-use atc_contracts::sim::{AircraftState, FlightRules, SimEvent, SimLink};
-use atc_sim::simconnect::MsfsLink;
+use atc_contracts::sim::{AircraftState, FlightRules, Radios, SimEvent, SimLink};
+use atc_sim::simconnect::{MsfsLink, report};
 use libloading::Library;
 
 /// `cargo test` does not build a cdylib next to the tests. The DLL has no dependencies, so rustc is
@@ -505,4 +505,206 @@ fn a_file_that_is_not_a_dll_is_explained_in_portuguese() {
     let error = |p: &Path| MsfsLink::open(Some(p)).err().unwrap();
     assert!(error(&file).contains("não foi possível carregar"));
     fs::remove_dir_all(&dir).unwrap();
+}
+
+fn radios(events: &[SimEvent]) -> Option<&Radios> {
+    events.iter().rev().find_map(|e| match e {
+        SimEvent::Radios(r) => Some(r),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_refused_variable_is_replaced_and_explained_once() {
+    let fake = Fake::new("refused");
+    fake.run("reject SIM ON GROUND");
+    fake.run("reject PLANE ALTITUDE");
+    fake.run("reject COM VOLUME");
+    let (mut link, mut events) = connected(&fake);
+    events.extend(poll(&mut link, 0.5));
+    let a = aircraft(&events).pop().unwrap().clone();
+    // 5 ft and 12 kt; the altimeter stands in for the altitude.
+    assert!(a.on_ground);
+    assert_eq!(
+        (a.alt_msl_ft, a.hdg_mag, a.track_true),
+        (310.0, 110.0, 91.0)
+    );
+    assert_eq!(radios(&events).unwrap().com[0].volume, None);
+    assert_eq!(radios(&events).unwrap().squawk, Some(4271));
+
+    fake.run("set PLANE ALT ABOVE GROUND=800");
+    fake.run("set GROUND VELOCITY=120");
+    fake.run("tick");
+    let events = poll(&mut link, 1.0);
+    assert!(!aircraft(&events).last().unwrap().on_ground);
+
+    let warnings = link.warnings();
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("SIM ON GROUND")));
+    assert!(link.warnings().is_empty());
+    // The same refusals on the next connection are not news.
+    fake.run("quit");
+    poll(&mut link, 2.0);
+    poll(&mut link, 8.0);
+    poll(&mut link, 8.5);
+    // Two of the three are also asked about the traffic.
+    assert_eq!(link.stats().exceptions, 10);
+    assert!(link.warnings().is_empty());
+}
+
+#[test]
+fn frequencies_arrive_in_any_unit() {
+    let fake = Fake::new("units");
+    let (mut link, _) = connected(&fake);
+    for (i, (value, hz)) in [
+        ("118700000", 118_700_000),
+        ("118700", 118_700_000),
+        ("118.7", 118_700_000),
+        // 0x1870
+        ("6256", 118_700_000),
+        ("1e300", 0),
+        ("110300000", 0),
+    ]
+    .iter()
+    .enumerate()
+    {
+        fake.run(&format!("set COM ACTIVE FREQUENCY:1={value}"));
+        fake.run("tick");
+        let events = poll(&mut link, 1.0 + i as f64);
+        assert_eq!(radios(&events).unwrap().com[0].active, *hz, "{value}");
+    }
+    let warnings = link.warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("COM ACTIVE FREQUENCY:1"))
+    );
+}
+
+#[test]
+fn one_off_requests_never_reuse_a_number() {
+    let fake = Fake::new("once");
+    let (mut link, _) = connected(&fake);
+    for t in 1..4 {
+        fake.run("file AircraftLoaded=C:\\teste.air");
+        poll(&mut link, t.into());
+    }
+    let log = fake.log();
+    let once: Vec<_> = log.lines().filter(|l| l.contains("period=1 ")).collect();
+    let mut unique = once.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!((once.len(), unique.len()), (4, 4), "{log}");
+}
+
+#[test]
+fn a_command_refused_later_becomes_a_warning() {
+    let fake = Fake::new("late");
+    let (mut link, _) = connected(&fake);
+    let mut guard = Guard::new(0);
+    fake.run("except transmit=7");
+    let ident = approve(SimCommand::Ident, 0.0, &mut guard);
+    assert_eq!(link.execute(&ident), Ok(()));
+    poll(&mut link, 1.0);
+    let warnings = link.warnings();
+    assert!(warnings.iter().any(|w| w.contains("IDENT")), "{warnings:?}");
+}
+
+#[test]
+fn silence_is_reported_and_ends_by_itself() {
+    let fake = Fake::new("silence");
+    let (mut link, _) = connected(&fake);
+    poll(&mut link, 0.1);
+    fake.run("mute request_data");
+    for t in 1..=9 {
+        poll(&mut link, t.into());
+    }
+    assert!(link.warnings().is_empty());
+    let asked = || fake.log().matches("data 1 ").count();
+    let before = asked();
+    poll(&mut link, 11.0);
+    assert_eq!(asked(), before + 1);
+    let warnings = link.warnings();
+    assert!(warnings.iter().any(|w| w.contains("10 segundos")));
+    fake.run("heal");
+    poll(&mut link, 22.0);
+    let events = poll(&mut link, 22.5);
+    assert!(!aircraft(&events).is_empty());
+    // A pause is not silence.
+    fake.run("event Pause_EX1=1");
+    poll(&mut link, 23.0);
+    let before = asked();
+    poll(&mut link, 60.0);
+    assert_eq!(asked(), before);
+}
+
+#[test]
+fn an_airport_list_of_unknown_format_is_refused_with_a_warning() {
+    let fake = Fake::new("list");
+    fake.run("mute request_list");
+    let (mut link, _) = connected(&fake);
+    // One airport in a row of 40 bytes.
+    let mut p: Vec<u8> = [68u32, 4, 18, 8, 1, 0, 1]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    p.resize(68, 0);
+    let hex: String = p.iter().map(|b| format!("{b:02x}")).collect();
+    fake.run(&format!("raw {hex}"));
+    let events = poll(&mut link, 1.0);
+    assert!(!events.iter().any(|e| matches!(e, SimEvent::AirportList(_))));
+    let warnings = link.warnings();
+    assert!(warnings.iter().any(|w| w.contains("lista de aeroportos")));
+}
+
+#[test]
+fn the_report_tells_what_came_and_nothing_personal() {
+    let fake = Fake::new("report");
+    fake.run("reject COM VOLUME");
+    fake.run("set PLANE LATITUDE=-30.4321");
+    fake.run("set VERTICAL SPEED=1e300");
+    fake.run(&format!("plan {}", fake.dir.join("nome.pln").display()));
+    let mut steps = Vec::new();
+    let text = report(Some(&fake.dll()), 3, &mut |s| steps.push(s.to_owned()));
+    println!("{text}");
+    for want in [
+        "Simulador: KittyHawk 11.0.62651.3",
+        "SimConnect: 11.0.62651.3",
+        "COM VOLUME: recusada",
+        "VERTICAL SPEED: sem valor; 1e300; impossível",
+        "PLANE LATITUDE: ok; -30; -30 graus",
+        "SIM ON GROUND: ok; 1; sim",
+        "COM ACTIVE FREQUENCY:1: ok; 118700000; 118.700 MHz, recebido em Hz",
+        "TRANSPONDER CODE:1: ok; 17009; 4271",
+        "ATC ID: ok; preenchido (omitido)",
+        "28, dado 0: 6, de ",
+        "29, fim: 6, de 16 a 16",
+        "3 linhas de 33 bytes",
+        "pistas: 1 de 1",
+        "posições de estacionamento: 2 de 2",
+        "frequências: 2 de 2",
+        "orientação: ",
+        "NAME_UNRECOGNIZED 7 (variável COM VOLUME)",
+        "- O simulador não reconheceu a variável COM VOLUME",
+    ] {
+        assert!(text.contains(want), "{want}");
+    }
+    let folder = fake.dir.display().to_string();
+    for private in ["ZZ-TST", "30.4", "ZZAA", "nome.pln", &folder] {
+        assert!(!text.contains(private), "{private}");
+    }
+    assert!(steps.len() >= 3);
+    assert!(!fake.log().contains("transmit"));
+
+    // Nobody answers.
+    fake.run("quit");
+    fake.run("down");
+    let text = report(Some(&fake.dll()), 1, &mut |_| {});
+    assert!(text.contains("não conseguiu falar com o simulador"));
+    // Not a DLL.
+    let bad = fake.dir.join("ruim.dll");
+    fs::write(&bad, "x").unwrap();
+    let text = report(Some(&bad), 1, &mut |_| {});
+    assert!(text.contains("Não foi possível começar"), "{text}");
+    assert!(!text.contains(&folder), "{text}");
 }

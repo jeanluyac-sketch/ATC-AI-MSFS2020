@@ -128,7 +128,6 @@ packed! {
     RecvSystemState { head: Recv, request_id: u32, integer: u32, float: f32, string: [u8; 260] }
     /// Followed by `array_size` elements.
     RecvFacilitiesList { head: Recv, request_id: u32, array_size: u32, entry_number: u32, out_of: u32 }
-    DataFacilityAirport { ident: [u8; 6], region: [u8; 3], latitude: f64, longitude: f64, altitude: f64 }
     /// Followed by the data. The page types `is_list_item` as `bool`; see `facility_payload`.
     RecvFacilityData {
         head: Recv,
@@ -337,13 +336,20 @@ impl Conn {
         })
     }
 
-    /// Data of the user aircraft; the request id equals the definition id.
-    pub fn request_data(&mut self, define: u32, period: u32, flags: u32, interval: u32) -> Sent {
+    /// Data of the user aircraft.
+    pub fn request_data(
+        &mut self,
+        request: u32,
+        define: u32,
+        period: u32,
+        flags: u32,
+        interval: u32,
+    ) -> Sent {
         // SAFETY: the handle is open; the other arguments are plain numbers.
         ok(unsafe {
             (self.api.request_data)(
                 self.h(),
-                define,
+                request,
                 define,
                 OBJECT_ID_USER,
                 period,
@@ -355,10 +361,10 @@ impl Conn {
         })
     }
 
-    pub fn request_aircraft_around(&mut self, define: u32, radius_m: u32) -> Sent {
+    pub fn request_aircraft_around(&mut self, request: u32, define: u32, radius_m: u32) -> Sent {
         // SAFETY: the handle is open; the other arguments are plain numbers.
         ok(unsafe {
-            (self.api.request_by_type)(self.h(), define, define, radius_m, SIMOBJECT_TYPE_AIRCRAFT)
+            (self.api.request_by_type)(self.h(), request, define, radius_m, SIMOBJECT_TYPE_AIRCRAFT)
         })
     }
 
@@ -458,9 +464,6 @@ mod tests {
         assert_eq!(offset_of!(RecvSystemState, string), 24);
         assert_eq!(size_of::<RecvFacilitiesList>(), 28);
         assert_eq!(offset_of!(RecvFacilitiesList, out_of), 24);
-        assert_eq!(size_of::<DataFacilityAirport>(), 33);
-        assert_eq!(offset_of!(DataFacilityAirport, region), 6);
-        assert_eq!(offset_of!(DataFacilityAirport, latitude), 9);
         assert_eq!(size_of::<RecvFacilityData>(), 40);
         assert_eq!(offset_of!(RecvFacilityData, kind), 24);
         assert_eq!(offset_of!(RecvFacilityData, list_size), 36);

@@ -248,7 +248,9 @@ impl Fake {
     }
 
     fn open(&mut self) {
-        let vars = std::mem::take(&mut self.vars);
+        let mut vars = std::mem::take(&mut self.vars);
+        // A new simulator is running, as the "Sim" subscription will say.
+        vars.remove("SIM STATE");
         let (plan, log) = (
             std::mem::take(&mut self.plan),
             std::mem::take(&mut self.log),

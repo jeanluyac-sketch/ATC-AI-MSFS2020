@@ -411,7 +411,6 @@ fn airport_row(ident: &str, pad: usize, lat: f64, lon: f64) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "BUG: the airport row size is assumed to be 33 bytes; longer rows give airports at garbage positions"]
 fn a_longer_airport_row_is_read_or_refused() {
     let fake = Fake::new("row36");
     let mut link = fake.link();
@@ -486,7 +485,6 @@ fn packets_out_of_order_and_repeated() {
 }
 
 #[test]
-#[ignore = "BUG: a repeated packet of the airport list counts as the missing one and the list is cut short"]
 fn a_repeated_list_packet_does_not_cut_the_list() {
     let fake = Fake::new("repeat");
     let mut link = fake.link();
@@ -606,7 +604,6 @@ fn a_command_refused_by_the_simulator_is_counted() {
 }
 
 #[test]
-#[ignore = "BUG: one unrecognised variable name silences its whole group, without any message"]
 fn an_unknown_variable_does_not_silence_its_group() {
     let mut silent = Vec::new();
     for (i, name) in [
@@ -869,10 +866,6 @@ fn nan_and_absurd_values_in_every_variable() {
         for value in [
             "NaN", "inf", "-inf", "1e300", "-1e300", "-1", "65536", "5e-324",
         ] {
-            // Panics today: see `an_absurd_transmitter_does_not_panic`.
-            if name == "PILOT TRANSMITTER TYPE" && ["1e300", "65536", "inf"].contains(&value) {
-                continue;
-            }
             fake.run(&format!("set {name}={value}"));
             fake.run("tick");
             now += 4.0;
@@ -891,7 +884,6 @@ fn nan_and_absurd_values_in_every_variable() {
 }
 
 #[test]
-#[ignore = "BUG: PILOT TRANSMITTER TYPE of 255 or more overflows `as u8 + 1` (data.rs): panic in debug"]
 fn an_absurd_transmitter_does_not_panic() {
     let fake = Fake::new("transmitter");
     let mut link = connected(&fake);
@@ -901,7 +893,6 @@ fn an_absurd_transmitter_does_not_panic() {
 }
 
 #[test]
-#[ignore = "BUG: absurd but finite altitudes, speeds and frequencies are passed on as real"]
 fn absurd_numbers_are_not_passed_on() {
     let fake = Fake::new("absurd");
     let mut link = connected(&fake);
@@ -1069,7 +1060,6 @@ fn pause_menu_and_flight_changes() {
 // ---------------------------------------------------------------- timing
 
 #[test]
-#[ignore = "BUG: a 2 MB plan keeps one poll over 100 ms (about 230 ms in release); run alone, --test-threads=1"]
 fn timing_of_one_poll() {
     let fake = Fake::new("timing");
     let mut link = fake.link();
@@ -1600,7 +1590,6 @@ fn random_orders_with_fixed_seeds() {
 }
 
 #[test]
-#[ignore = "BUG: an altitude order below the airport during an approach flies or lands the demo away from the runway"]
 fn an_approach_never_lands_away_from_the_runway() {
     let mut d = Demo::new(3);
     let away = d.fields[1].0;
