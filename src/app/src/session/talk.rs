@@ -657,17 +657,18 @@ fn mend(text: &str) -> String {
     let mut i = 0;
     while i < words.len() {
         let split = is(i, &["nine"]) && is(i + 1, &["or"]);
-        if split && is(i + 2, &["thousand", "hundred", "decimal"]) {
+        if split && is(i + 2, &["thousand", "hundred", "decimal", "point"]) {
             out.push("niner");
             i += 2;
             continue;
         }
         let starts = is(i, &["one", "um"]) && (i == 0 || !is(i - 1, &number));
-        let nine_or = is(i + 1, &["nine"]) && is(i + 2, &["or"]) && is(i + 3, &["decimal"]);
+        let nine_or =
+            is(i + 1, &["nine"]) && is(i + 2, &["or"]) && is(i + 3, &["decimal", "point"]);
         if starts
             && (nine_or
                 || is(i + 1, &["eight", "nine", "niner", "oito", "nove"])
-                    && is(i + 2, &["decimal"]))
+                    && is(i + 2, &["decimal", "point"]))
         {
             out.push(words[i]);
         }
@@ -737,8 +738,8 @@ mod tests {
         }
         assert_eq!(mend("em um nove decimal, um"), "em um um nove decimal, um");
         assert_eq!(
-            mend("Tower one eight decimal seven"),
-            "Tower one one eight decimal seven"
+            mend("Tower one eight point seven"),
+            "Tower one one eight point seven"
         );
     }
 
