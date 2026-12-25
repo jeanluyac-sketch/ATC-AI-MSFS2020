@@ -39,6 +39,23 @@ Nenhuma delas impede experimentar a demonstração.
 | 11 | Opção paga de tráfego (US$ 10/mês) | ADR-0019, item 5 | Só interessa à Fase 8 |
 | 12 | Autorizar a publicação de uma versão para baixar | — | Hoje não há nenhuma. O pacote é gerado por `tools/package.ps1` |
 
+## Checkpoint 2026-12-25 17:41
+
+Parado a pedido da executora, antes de a cota de uso acabar. Retorno agendado para as 18h01.
+
+**Em que ponto está:** rodada de correções dos testes finais. O que ela corrige: cotejamento errado aceito (`src/phrase/tests/readback_bugs.rs`), autorização pendente ignorada, laço sem saída (`--voice-loop --profile icao --seed 2`), clippy em `src/contracts/src/atc.rs:737`, "Aceitar" às cegas no compacto, tela inicial vazia com escala de 150 %, recuperação da voz após suspensão do Windows.
+
+| Parte | Pastas | Situação |
+|---|---|---|
+| Fraseologia | `src/phrase`, `src/app/src/speakable.rs` | código em escrita, **não commitado e não testado** (arquivo novo `motion.rs`) |
+| Motor | `src/engine`, `src/contracts` | só o diagnóstico; nada em arquivo |
+| Janela | `src/ui` | nada em arquivo |
+| Sessão | `src/app` | código em escrita, **não commitado e não testado** |
+
+O trabalho não commitado continua na pasta e tem cópia local em `refs/checkpoints/2026-12-25-1741`. **Não publicar a branch** antes de esta rodada passar nos testes.
+
+**Depois:** repetir a conferência geral (item 13), pôr as medidas no README (item 12), gerar o pacote, publicar e abrir o Pull Request (item 14), e só então a v0.2 (doc 20).
+
 ## Fila de tarefas (checkpoints)
 
 Uma linha por entregável, feito e commitado antes de ser dado como concluído. Quem retomar começa pela primeira linha que não esteja "concluído".
