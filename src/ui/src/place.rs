@@ -181,7 +181,8 @@ fn areas(window: &MainWindow) -> Vec<Area> {
 }
 
 /// Where a window of `size` goes: the old place moved into the monitor it was on, or the centre of
-/// the first monitor. `maximized` when it does not fit.
+/// the first monitor. `maximized` when a window without an old place
+/// does not fit; a size chosen by the person only shrinks.
 fn fit(old: Option<WindowPlace>, size: (u32, u32), areas: &[Area]) -> WindowPlace {
     let overlap = |a: &Area, p: &WindowPlace| {
         let along = |a0: i32, a1: u32, p0: i32, p1: u32| {
@@ -217,7 +218,7 @@ fn fit(old: Option<WindowPlace>, size: (u32, u32), areas: &[Area]) -> WindowPlac
         y,
         width,
         height,
-        maximized: (width, height) != size,
+        maximized: old.is_none() && (width, height) != size,
     }
 }
 
@@ -262,6 +263,11 @@ mod tests {
         assert_eq!(
             fit(Some(old), (1000, 640), &[SMALL]),
             at(175, 20, 1000, 640, false)
+        );
+        let tall = at(0, 0, 700, 740, false);
+        assert_eq!(
+            fit(Some(tall), (700, 740), &[SMALL]),
+            at(0, 0, 700, 681, false)
         );
         // Partly outside.
         let low = at(600, 500, 1000, 640, false);
