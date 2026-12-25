@@ -58,6 +58,8 @@ cargo run --release -p atc-app -- --headless-demo
 - `test` não precisa do MSFS, de vozes nem de internet. A ligação com o simulador é testada com uma `SimConnect.dll` falsa.
 - `--headless-demo` faz o voo inteiro sem janela, em segundos, e imprime a conversa. Opções: `--seed 3` (outro voo) e `--profile icao`, `faa` ou `br`.
 
+O GitHub repete essa conferência sozinho em cada Pull Request para `main` e a cada novo envio para a branch dele (`.github/workflows/ci.yml`), sem vozes, som, janela nem MSFS. O resultado aparece no fim da página do Pull Request e na aba **Actions** do repositório. Lá o Rust é o mesmo 1.101.0, mas na variante MSVC.
+
 ### Testes que pedem as vozes
 
 Ficam fora da rodada normal. Primeiro baixe as vozes para `local-data`, que não vai para o GitHub (cerca de 330 MB):
