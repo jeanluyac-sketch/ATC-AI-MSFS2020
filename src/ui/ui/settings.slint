@@ -122,7 +122,7 @@ export component VoiceBox inherits Rectangle {
             Help { text: "Sem elas, você usa tudo por texto: lê o controlador e escreve ou clica no que quer dizer."; horizontal-stretch: 1; }
             if App.voice-state != 2: VerticalLayout {
                 alignment: center;
-                Btn { text: App.voice-offer; fill: T.amber; ink: T.ink; bold: true; clicked => { App.install-voice(); } }
+                Btn { text: App.voice-state == 3 ? "Ligar de novo" : App.voice-offer; fill: T.amber; ink: T.ink; bold: true; clicked => { App.install-voice(); } }
             }
         }
     }

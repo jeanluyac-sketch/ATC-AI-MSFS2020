@@ -93,12 +93,12 @@ component NoDllBar inherits Rectangle {
         spacing: T.f(8);
         VerticalLayout { alignment: center; Mark { kind: 4; } }
         Txt {
-            text: root.brief ? "Falta a SimConnect.dll, peça gratuita do jogo." : "Falta uma peça gratuita da Microsoft para ligar ao MSFS 2020 (SimConnect.dll).\nA demonstração funciona sem ela.";
+            text: root.brief ? "Falta a SimConnect.dll, peça gratuita do jogo." : "Falta a SimConnect.dll, uma peça gratuita da Microsoft que liga outros programas ao MSFS 2020.\nA demonstração funciona sem ela.";
             color: T.ink; font-weight: 700; wrap: word-wrap; horizontal-stretch: 1;
         }
         VerticalLayout {
             alignment: center;
-            Btn { text: root.brief ? "Como obter" : "Ver passo a passo"; clicked => { App.page = 4; } }
+            Btn { text: root.brief ? "Como obter" : "Ver passo a passo"; clicked => { App.page = 3; } }
         }
         VerticalLayout {
             alignment: center;
@@ -773,14 +773,14 @@ component StartCards inherits VerticalLayout {
     in property <bool> narrow;
     if !root.narrow: HorizontalLayout {
         spacing: T.f(18);
-        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.page = 0; App.connect(); } }
-        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.page = 0; App.start-demo(); } }
+        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
+        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
         StartCard { title: "Configurações"; help: "Voz, botão de falar, microfone, volume e outras opções."; clicked => { App.page = 1; } }
     }
     if root.narrow: VerticalLayout {
         spacing: T.f(10);
-        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.page = 0; App.connect(); } }
-        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.page = 0; App.start-demo(); } }
+        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
+        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
         StartCard { title: "Configurações"; help: "Voz, botão de falar, microfone, volume e outras opções."; clicked => { App.page = 1; } }
     }
 }
@@ -828,7 +828,6 @@ component StartPage inherits Rectangle {
             Txt { text: "Fale com os controladores do seu voo"; font-size: T.f(root.narrow ? 22 : 26); font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
             Txt { text: "Do portão ao portão: você pede, o controlador responde e a ficha mostra o que foi autorizado."; color: T.dim; horizontal-alignment: center; wrap: word-wrap; }
         }
-        if App.conn != 0: HorizontalLayout { alignment: center; Btn { text: "Voltar ao voo"; clicked => { App.page = 0; } } }
         Languages { stacked: root.width < T.f(560); }
         StartCards { narrow: root.narrow; }
         if App.voice-state != 0: VoiceBox { }
@@ -871,8 +870,8 @@ component Compact inherits Rectangle {
             min-height: 0px;
             if App.page == 1: SettingsPage { narrow: true; width: 100%; height: 100%; }
             if App.page == 2: AboutPage { width: 100%; height: 100%; }
-            if App.page == 4: ConnectPage { width: 100%; height: 100%; }
-            if App.page == 3 || App.page == 0: VerticalLayout {
+            if App.page == 3: ConnectPage { width: 100%; height: 100%; }
+            if App.page == 0: VerticalLayout {
                 if App.no-dll: NoDllBar { brief: true; }
                 StartPage { narrow: true; vertical-stretch: 1; }
             }
@@ -949,15 +948,15 @@ export component MainWindow inherits Window {
         width: 100%; height: 100%;
         TopBar { narrow: root.narrow; }
         if App.demo: DemoBar { narrow: root.narrow; }
-        if App.no-dll && App.page != 4: NoDllBar { }
+        if App.no-dll && App.page != 3: NoDllBar { }
         for a in App.alerts: AlertBar { text: a; }
         Rectangle {
             vertical-stretch: 1;
             min-height: 0px;
             if App.page == 1: SettingsPage { narrow: root.narrow; width: 100%; height: 100%; }
             if App.page == 2: AboutPage { width: 100%; height: 100%; }
-            if App.page == 4: ConnectPage { width: 100%; height: 100%; }
-            if App.page == 3 || (App.page == 0 && App.conn == 0): StartPage { narrow: root.narrow; width: 100%; height: 100%; }
+            if App.page == 3: ConnectPage { width: 100%; height: 100%; }
+            if App.page == 0 && App.conn == 0: StartPage { narrow: root.narrow; width: 100%; height: 100%; }
             if App.page == 0 && App.conn != 0 && root.narrow: Narrow { width: 100%; height: 100%; room: parent.height; }
             if App.page == 0 && App.conn != 0 && !root.narrow: HorizontalLayout {
                 width: 100%; height: 100%;

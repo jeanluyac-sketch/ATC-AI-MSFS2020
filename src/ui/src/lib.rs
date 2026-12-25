@@ -265,17 +265,9 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
             s.send(command.clone());
         }
     });
-    let weak = window.as_weak();
     on!(s, on_do_other() => {
-        if !s.settled() {
-            return;
-        }
-        match &s.step.borrow().other {
-            Some((_, Some(command))) => s.send(command.clone()),
-            Some((_, None)) => if let Some(w) = weak.upgrade() {
-                w.global::<App>().set_page(3);
-            },
-            None => {}
+        if s.settled() && let Some((_, command)) = &s.step.borrow().other {
+            s.send(command.clone());
         }
     });
     on!(s, on_connect() => s.send(UiCommand::UseMsfs));

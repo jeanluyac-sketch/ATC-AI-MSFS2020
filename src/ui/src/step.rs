@@ -14,8 +14,7 @@ pub struct Step {
     pub note: &'static str,
     /// Text of the button and what it sends.
     pub button: Option<(&'static str, UiCommand)>,
-    /// Second button; without a command it opens the start page.
-    pub other: Option<(&'static str, Option<UiCommand>)>,
+    pub other: Option<(&'static str, UiCommand)>,
 }
 
 fn step(title: impl Into<String>, detail: impl Into<String>) -> Step {
@@ -32,7 +31,7 @@ impl Step {
         self
     }
 
-    fn or(mut self, label: &'static str, command: Option<UiCommand>) -> Self {
+    fn or(mut self, label: &'static str, command: UiCommand) -> Self {
         self.other = Some((label, command));
         self
     }
@@ -80,12 +79,12 @@ pub fn next(m: &UiModel) -> Step {
         }
         Conn::Connecting => {
             return step("Abra um voo no MSFS 2020", "Procurando o simulador…")
-                .or("Voltar ao início", None);
+                .or("Voltar ao início", UiCommand::EndFlight);
         }
         Conn::Lost { .. } => {
             return step("Ligue de novo ao simulador", "A ligação caiu.")
                 .with("Ligar de novo", UiCommand::UseMsfs)
-                .or("Voltar ao início", None);
+                .or("Voltar ao início", UiCommand::EndFlight);
         }
     }
     if ended(m) {
@@ -96,7 +95,7 @@ pub fn next(m: &UiModel) -> Step {
         };
         return step("Fim do voo", "Você chegou ao portão. Bom trabalho!")
             .with("Voar de novo", again)
-            .or("Voltar ao início", None);
+            .or("Voltar ao início", UiCommand::EndFlight);
     }
     if let Some(p) = m.proposals.first() {
         return Step {
@@ -109,7 +108,7 @@ pub fn next(m: &UiModel) -> Step {
                 "O copiloto propõe. Só muda no avião se você aceitar.",
             )
             .with("Aceitar", UiCommand::Approve(p.id))
-            .or("Recusar", Some(UiCommand::Reject(p.id)))
+            .or("Recusar", UiCommand::Reject(p.id))
         };
     }
     let com = com(m);
@@ -250,8 +249,8 @@ fn happening(m: &UiModel) -> String {
         Phase::Initializing => "Preparando o voo.".into(),
         Phase::Parked | Phase::ClearanceDelivered => "O avião está parado no portão.".into(),
         Phase::Pushback => "O trator está empurrando o avião para fora do portão.".into(),
-        Phase::TaxiOut => "Siga pelo caminho azul do mapa até antes da pista.".into(),
-        Phase::HoldingShort => "Fique parado antes da pista até ser autorizado.".into(),
+        Phase::TaxiOut => "O caminho até a pista é a linha azul do mapa.".into(),
+        Phase::HoldingShort => "Avião parado antes da pista, à espera da autorização.".into(),
         Phase::LinedUp => "Na pista, à espera da autorização para decolar.".into(),
         Phase::TakeoffRoll => "Decolando.".into(),
         Phase::RejectedTakeoff => "A decolagem foi interrompida.".into(),
@@ -261,8 +260,8 @@ fn happening(m: &UiModel) -> String {
         Phase::Approach | Phase::Pattern | Phase::Final => going("Chegando"),
         Phase::GoAround => "Arremetendo: subindo para tentar o pouso de novo.".into(),
         Phase::Landing => "Pousando.".into(),
-        Phase::RunwayExit => "Saia da pista pela próxima via.".into(),
-        Phase::TaxiIn => "Siga pelo caminho azul do mapa até o portão.".into(),
+        Phase::RunwayExit => "Saindo da pista pela próxima via.".into(),
+        Phase::TaxiIn => "O caminho até o portão é a linha azul do mapa.".into(),
     }
 }
 
@@ -444,7 +443,7 @@ mod tests {
         }];
         let s = next(&m);
         assert_eq!(s.title, "Pôr 5767 no transponder?");
-        assert_eq!(s.other, Some(("Recusar", Some(UiCommand::Reject(7)))));
+        assert_eq!(s.other, Some(("Recusar", UiCommand::Reject(7))));
         let hz = 121_700_000;
         let ask = question(&SimCommand::SetActive { com: 1, hz }, &m);
         assert_eq!(ask, "Pôr 121.700 (Aurora Clearance) no COM1?");
@@ -464,7 +463,7 @@ mod tests {
         let s = next(&m);
         assert_eq!(s.title, "Fim do voo");
         assert_eq!(s.button, Some(("Voar de novo", UiCommand::StartDemo)));
-        assert_eq!(s.other, Some(("Voltar ao início", None)));
+        assert_eq!(s.other, Some(("Voltar ao início", UiCommand::EndFlight)));
     }
 
     #[test]
