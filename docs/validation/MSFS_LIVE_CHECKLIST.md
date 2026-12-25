@@ -2,7 +2,26 @@
 
 O aplicativo só foi testado com um simulador falso. Este roteiro leva cerca de 40 minutos e serve para descobrir o que não funciona no simulador real.
 
-## Antes de começar
+## Primeiro de tudo: o diagnóstico
+
+Este passo leva 2 minutos, não mexe em nada no avião e responde sozinho à maior parte das dúvidas. Faça-o antes do resto e envie o resultado, mesmo que pareça tudo certo.
+
+1. Abra o MSFS 2020 e entre num voo, parado num portão de um aeroporto grande. Não deixe em pausa nem no menu.
+2. Na pasta do aplicativo, abra o Prompt de Comando e execute `atc-ai --msfs-report`.
+3. Espere o texto terminar. Copie tudo, da linha "RELATÓRIO DE DIAGNÓSTICO" até o fim, e envie.
+4. Escreva junto: o avião usado, o aeroporto e o que o painel mostra em COM1, COM2 e no transponder.
+
+O relatório não mostra matrícula, número de voo, nome do aeroporto, caminhos de pastas nem a posição exata (só arredondada para 1 grau). Mesmo assim, leia antes de enviar.
+
+O que olhar:
+
+- **"Simulador: não respondeu"**: o MSFS não estava aberto ou a `SimConnect.dll` é a errada. Resolva isso antes de continuar.
+- **"recusada"** numa variável: o simulador não conhece aquele nome. O aplicativo segue sem ela.
+- **"sem valor"**: nada chegou, ou chegou um número impossível. Confira se o voo estava rodando.
+- **"orientação: hipótese N aprovada"**: o mapa do aeroporto pode ser usado. Outra resposta: tente um segundo aeroporto e envie os dois relatórios.
+- **AVISOS**: diz em português o que ficou faltando.
+
+## Antes de começar o roteiro
 
 1. Tenha o MSFS 2020 e o arquivo `SimConnect.dll` do kit de desenvolvimento (SDK) do próprio MSFS 2020.
 2. No MSFS, desligue o controlador (ATC) do jogo e o copiloto que mexe nos rádios sozinho.
@@ -13,7 +32,7 @@ O aplicativo só foi testado com um simulador falso. Este roteiro leva cerca de 
 
 Anote: número do passo, o que você fez, o texto exato que apareceu na tela, o valor no painel do avião e o valor no aplicativo, a hora, o avião, o aeroporto e a versão do MSFS (aparece em Opções → Geral → Desenvolvedores, ou na tela inicial). Não envie para o projeto capturas de tela, arquivos do jogo nem caminhos de pastas com o seu nome.
 
-## Primeiro: o que a documentação não garante
+## Depois: o que a documentação não garante
 
 | # | O que fazer | O que deve aparecer | Se der errado, anote |
 |---|---|---|---|
@@ -31,10 +50,10 @@ Anote: número do passo, o que você fez, o texto exato que apareceu na tela, o 
 | 12 | Feche o MSFS normalmente. Abra de novo. | Aviso de ligação perdida; depois de entrar num voo, ligação recuperada sozinha. | Se continuou "ligado" ou não voltou. |
 | 13 | Com o voo aberto, encerre o MSFS pelo Gerenciador de Tarefas. | Aviso de ligação perdida em até 1 minuto. | Quanto tempo levou, ou se nunca avisou. |
 
-## Depois: um voo curto completo
+## Por fim: um voo curto completo
 
 Do portão de origem ao portão de destino. Confira a cada fase se o mapa, a altitude, a velocidade e os rádios continuam certos e se a janela nunca trava (mais de um instante sem responder). Anote a fase em que algo aconteceu.
 
 ## Se nada aparecer
 
-Se ligar mas não mostrar avião, rádios ou aeroporto, o aplicativo ainda não exibe o motivo na tela. Anote exatamente o que apareceu e o que faltou, o avião usado, a versão do MSFS e de onde veio a `SimConnect.dll` (SDK e versão).
+Se ligar mas não mostrar avião, rádios ou aeroporto, execute de novo `atc-ai --msfs-report`, com o voo aberto, e envie o texto inteiro. Anote também exatamente o que apareceu e o que faltou, o avião usado, a versão do MSFS e de onde veio a `SimConnect.dll` (SDK e versão).
