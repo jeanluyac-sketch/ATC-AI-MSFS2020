@@ -153,7 +153,7 @@ mod tests {
             stations: vec!["Aurora Departure".into()],
             runways: vec!["27".into(), "27L".into()],
             vias: vec!["A".into(), "B".into(), "E".into()],
-            names: vec!["Boreal Ficticio".into(), "AUR1A".into()],
+            names: vec!["Boreal".into(), "AUR1A".into()],
         };
         let texts = [
             (Profile::IcaoEn, en),
