@@ -272,9 +272,14 @@ impl Session {
         }
     }
 
+    /// Only the proper names. Measured: with the whole vocabulary the recogniser dropped part of
+    /// "zulu zulu delta mike oscar" in 9 of 10 sentences, and in none with the names alone.
     fn hints(&self) -> Vec<String> {
         let ctx = self.scene.world().map(|w| self.engine.parse_ctx(&w));
-        hints(&ctx.unwrap_or_default(), self.profile.lang())
+        let ctx = ctx.unwrap_or_default();
+        let mut all = hints(&ctx, self.profile.lang());
+        all.retain(|h| ctx.stations.contains(h) || ctx.names.contains(h));
+        all
     }
 
     pub(super) fn callsign(&self) -> Option<Callsign> {
@@ -606,7 +611,10 @@ impl Session {
             && let Some(waiting) = &mut relay.waiting
         {
             waiting.0 = id;
-            v.transcribe(id, lang, words, &to_16k(pcm, rate));
+            // A microphone always records some quiet around the words; without it the last one is lost.
+            let quiet = [0; 8_000];
+            let pcm = [&quiet[..], &to_16k(pcm, rate), &quiet].concat();
+            v.transcribe(id, lang, words, &pcm);
         }
     }
 
