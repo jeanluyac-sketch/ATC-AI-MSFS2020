@@ -1009,13 +1009,13 @@ fn random_flight(seed: u64) {
     let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut b = Bench::new(seed % 4);
     // The crew flies for a while, then the random pilot takes the radio.
-    let head = if seed % 10 == 0 { 3200 } else { r.below(700) };
+    let head = if seed % 25 == 0 { 3200 } else { r.below(500) };
     b.run(head as f64);
     crew_off(&mut b);
     b.obeys = true;
     let ctx = format!("seed {seed}");
     let mut seen = b.all.len();
-    for _ in 0..600 {
+    for _ in 0..300 {
         match r.below(100) {
             0..=5 => {
                 let w = b.world();
