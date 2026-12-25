@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use atc_app::audio::Audio;
+use atc_app::memory;
 use atc_app::ptt::Ptt;
 use atc_app::session::{AiDeps, Deps, LocalVoice, Session};
 use atc_app::store::{Store, unix};
@@ -32,6 +33,8 @@ atc-ai: controle de tráfego aéreo por voz para o MSFS 2020. Somente para simul
       --voice-loop              cada fala da tripulação passa pela voz e volta por reconhecimento
   atc-ai --msfs-report [segundos]
                           escuta o MSFS sem comandar nada e grava um relatório de diagnóstico
+  atc-ai --soak N         prova longa: N demonstrações a 60x na janela, com a memória de cada uma
+                          em prova-longa.txt, na pasta de dados
   atc-ai --memory         mostra a memória usada pelo aplicativo e pela voz
   atc-ai --help           mostra esta ajuda";
 
@@ -62,7 +65,11 @@ fn main() -> ExitCode {
         Mode::Headless(options) => headless::fly(&options, dir.as_deref()),
         Mode::Window { demo } => {
             let _open = dir.as_deref().and_then(Running::start);
-            window(demo)
+            window(demo, 0)
+        }
+        Mode::Soak(flights) => {
+            let _open = dir.as_deref().and_then(Running::start);
+            window(true, flights)
         }
     };
     match ok {
@@ -87,7 +94,11 @@ enum Mode {
     Help,
     Memory,
     Report(u32),
-    Window { demo: bool },
+    Window {
+        demo: bool,
+    },
+    /// Demonstrations flown one after the other in the window at the highest speed.
+    Soak(u32),
     Headless(headless::Options),
 }
 
@@ -107,6 +118,11 @@ fn parse(args: &[String]) -> Result<Mode, String> {
                     Mode::Report(n.ok_or("--msfs-report aceita de 1 a 600 segundos.")?)
                 }
             },
+            "--soak" => {
+                let n = args.next().and_then(|n| n.parse().ok());
+                let n = n.filter(|n| (1..=1000).contains(n));
+                Mode::Soak(n.ok_or("--soak pede quantos voos, de 1 a 1000.")?)
+            }
             "--demo" => Mode::Window { demo: true },
             "--headless-demo" => Mode::Headless(headless::Options::default()),
             option => {
@@ -147,7 +163,7 @@ fn parse(args: &[String]) -> Result<Mode, String> {
 /// The newest model not shown yet.
 type Slot = Arc<Mutex<Option<Arc<UiModel>>>>;
 
-fn window(demo: bool) -> Result<(), String> {
+fn window(demo: bool, soak: u32) -> Result<(), String> {
     let mut store = Store::open_default();
     let settings = store.settings_or(Settings {
         profile: language::profile(),
@@ -160,7 +176,7 @@ fn window(demo: bool) -> Result<(), String> {
         let (settings, slot, closing) = (settings.clone(), slot.clone(), closing.clone());
         thread::Builder::new()
             .name("session".into())
-            .spawn(move || serve(demo, store, settings, &orders, &slot, &closing))
+            .spawn(move || serve(demo, soak, store, settings, &orders, &slot, &closing))
             .map_err(|e| format!("Não foi possível iniciar o aplicativo: {e}"))?
     };
     let take = move || slot.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -173,6 +189,7 @@ fn window(demo: bool) -> Result<(), String> {
 
 fn serve(
     demo: bool,
+    soak: u32,
     store: Store,
     settings: Settings,
     orders: &Receiver<UiCommand>,
@@ -195,6 +212,11 @@ fn serve(
     } else {
         Session::idle(deps, settings)
     };
+    let mut soak = Soak {
+        flights: soak,
+        done: 0,
+    };
+    soak.next(&mut session);
     let start = Instant::now();
     let mut shown: Option<(Instant, Arc<UiModel>)> = None;
     while !closing.load(SeqCst) {
@@ -207,6 +229,9 @@ fn serve(
             Err(RecvTimeoutError::Disconnected) => return,
         }
         session.step(start.elapsed().as_secs_f64());
+        if session.parked_at().is_some() {
+            soak.next(&mut session);
+        }
         if shown.as_ref().is_some_and(|s| s.0.elapsed() < PUBLISH) {
             continue;
         }
@@ -216,6 +241,33 @@ fn serve(
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(new.clone());
             shown = Some((Instant::now(), new));
         }
+    }
+}
+
+struct Soak {
+    flights: u32,
+    done: u32,
+}
+
+impl Soak {
+    /// Called before the first flight and at the end of each one.
+    fn next(&mut self, session: &mut Session) {
+        if self.done > self.flights || self.flights == 0 {
+            return;
+        }
+        let mb = memory::own().map_or(0.0, |u| u.private_bytes as f64 / 1e6);
+        let line = format!("{} voos: {mb:.1} MB privados", self.done);
+        let path = Store::default_dir().map(|d| d.join("prova-longa.txt"));
+        let mut options = OpenOptions::new();
+        let options = options.create(true).append(true);
+        if let Some(Ok(mut file)) = path.map(|p| options.open(p)) {
+            let _ = writeln!(file, "{} {line}", unix());
+        }
+        if self.done > 0 && self.done < self.flights {
+            session.command(UiCommand::StartDemo);
+        }
+        session.command(UiCommand::SetTimeScale(60.0));
+        self.done += 1;
     }
 }
 
@@ -271,6 +323,7 @@ struct Running(PathBuf, Option<File>);
 
 impl Running {
     fn start(dir: &Path) -> Option<Self> {
+        std::fs::create_dir_all(dir).ok()?;
         for old in std::fs::read_dir(dir).ok()?.flatten() {
             let ours = old.path().extension().is_some_and(|e| e == "aberto");
             // Windows does not delete the one a living copy holds.
@@ -358,6 +411,8 @@ mod tests {
             "--what",
             "--msfs-report x",
             "--msfs-report 0",
+            "--soak",
+            "--soak 0",
         ] {
             assert!(mode(bad).is_err(), "{bad}");
         }

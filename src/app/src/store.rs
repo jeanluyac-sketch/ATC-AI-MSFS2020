@@ -184,9 +184,10 @@ impl Store {
         self.flight = None;
         let entries = self.path("flights").and_then(|d| fs::read_dir(d).ok());
         let files = entries.into_iter().flatten().flatten();
-        files
+        let stayed = files
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .fold(true, |all, e| fs::remove_file(e.path()).is_ok() && all)
+            .filter(|e| fs::remove_file(e.path()).is_err());
+        stayed.count() == 0
     }
 
     pub fn log(&mut self, line: &LogLine) {
