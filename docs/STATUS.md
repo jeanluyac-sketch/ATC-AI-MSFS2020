@@ -48,8 +48,8 @@ Parado a pedido da executora, antes de a cota de uso acabar. Retorno agendado pa
 | Parte | Pastas | Situação |
 |---|---|---|
 | Fraseologia | `src/phrase`, `src/app/src/speakable.rs` | código em escrita, **não commitado e não testado** (arquivo novo `motion.rs`) |
-| Motor | `src/engine`, `src/contracts` | só o diagnóstico; nada em arquivo |
-| Janela | `src/ui` | nada em arquivo |
+| Motor | `src/engine`, `src/contracts` | código em escrita, **não commitado e não testado** (arquivo novo `src/engine/src/readback.rs`) |
+| Janela | `src/ui`, `src/contracts/src/ui.rs` | código em escrita, **não commitado e não testado** |
 | Sessão | `src/app` | código em escrita, **não commitado e não testado** |
 
 O trabalho não commitado continua na pasta e tem cópia local em `refs/checkpoints/2026-12-25-1741`. **Não publicar a branch** antes de esta rodada passar nos testes.
