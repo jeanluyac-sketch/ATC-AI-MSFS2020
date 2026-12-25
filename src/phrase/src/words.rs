@@ -116,10 +116,10 @@ fn sound_distance(a: &str, b: &str) -> usize {
         let mut diag = row[0];
         row[0] += weight(ca);
         for (j, cb) in b.iter().enumerate() {
-            let swap = if ca == *cb {
-                0
-            } else {
-                weight(ca).max(weight(*cb))
+            let swap = match (ca, *cb) {
+                (x, y) if x == y => 0,
+                ('d', 't') | ('t', 'd') | ('b', 'p') | ('p', 'b') => 1,
+                (x, y) => weight(x).max(weight(y)),
             };
             let best = (diag + swap)
                 .min(row[j + 1] + weight(ca))
@@ -129,6 +129,16 @@ fn sound_distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
+}
+
+/// The letter whose name sounds exactly like this.
+pub fn sounds_like_letter(raw: &str) -> Option<char> {
+    if raw.len() < 3 {
+        return None;
+    }
+    let heard = sound(raw);
+    let all = letter_sounds();
+    all.iter().find(|(s, _)| *s == heard).map(|(_, c)| *c)
 }
 
 /// The letter a misspelt word stands for, and how far it is. Only one clear winner counts.

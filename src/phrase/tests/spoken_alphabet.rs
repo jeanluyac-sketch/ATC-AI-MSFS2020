@@ -33,6 +33,10 @@ fn misspelt_letters_still_give_the_own_call_sign() {
         "zulu zulu dlta mike oscar",
         "zuluzulo dlta makoscar",
         "Zulu Zulo Dlta Maick Oscar",
+        "zulo zulo, delta Mickacar",
+        "zulo, zuluzo delda mayk Oscar",
+        "zuzulo delta Micke Oscar",
+        "zululo delta Makoscar",
         // One position not understood, or lost.
         "zulu zulu delta blergh oscar",
         "zulu zulu delta oscar",
@@ -157,5 +161,35 @@ fn hints_have_no_loose_common_words() {
         for word in ["or", "its", "im", "well", "ou", "numero"] {
             assert!(!all.iter().any(|h| h == word), "{word}");
         }
+    }
+}
+
+/// Nothing checks the procedure's name, so a mangled one must not spoil the rest.
+#[test]
+fn a_mangled_departure_name_does_not_spoil_the_clearance() {
+    let mut ctx = ctx("ZZ-DMO");
+    ctx.names = vec!["Boreal Ficticio".into(), "AUR1A".into()];
+    let want = [
+        Item::Limit("Boreal Ficticio".into()),
+        Item::Runway("27".into()),
+        Item::Altitude(5000),
+        Item::Squawk(5767),
+        Item::Frequency(119_100_000),
+    ];
+    for (sid, squawk, complete) in [
+        ("via saída, aore, um alfa", "sete", true),
+        ("via saída ao aor um alfa", "sete", true),
+        ("via a saída da orze um alfa", "sete", true),
+        ("via saída a um alfa", "sete", true),
+        ("via saída aor um alfa", "seis", false),
+    ] {
+        let text = format!(
+            "Autorizado até boreal fictício, {sid}, pista dois, sete, suba para cinco mil pés, \
+             acione cinco, sete, meia, {squawk}, frequência um um nove decimal, um, zulo zulo \
+             delta makoscar."
+        );
+        let p = parse(&text, Lang::Pt, &ctx);
+        let got = check_readback(&want, &p);
+        assert_eq!(got == Readback::Complete, complete, "{text}\n{p:?}");
     }
 }

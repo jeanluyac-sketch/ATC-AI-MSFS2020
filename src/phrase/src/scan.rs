@@ -196,10 +196,22 @@ impl Scanner<'_> {
                     self.used[from..i].fill(true);
                 }
                 let mut j = i + 1;
-                while t.get(j).is_some_and(|t| t.kind == Kind::Unknown) {
+                // "saída ao aor um alfa", "saída da orze um alfa"
+                while t.get(j).is_some_and(|t| {
+                    matches!(t.kind, Kind::Unknown | Kind::Word(""))
+                        || matches!(&t.kind, Kind::Num(n) if n.int == "?")
+                }) {
                     j += 1;
                 }
-                while j > i + 1 && t.get(j).is_some_and(code) {
+                let garbled = matches!(t[j - 1].kind, Kind::Num(_));
+                let ends = matches!(t.get(j..j + 2), Some([n, l])
+                    if code(n) && matches!(l.kind, Kind::Letter(_)))
+                    || garbled && matches!(t.get(j).map(|t| &t.kind), Some(Kind::Letter(_)));
+                let named = t[i + 1..j].iter().any(|t| t.kind == Kind::Unknown) || ends;
+                if ends {
+                    self.used[i + 1..j].fill(true);
+                }
+                while j > i + 1 && named && t.get(j).is_some_and(code) {
                     self.used[j] = true;
                     j += 1;
                 }
@@ -236,9 +248,9 @@ impl Scanner<'_> {
                     if tok.raw == "a"
                         && self.slot == Slot::Via
                         && self.gap == 0
-                        && !t
-                            .get(i + 1)
-                            .is_some_and(|n| n.is("runway") || n.kind == Kind::Unknown) =>
+                        && !t.get(i + 1).is_some_and(|n| {
+                            n.is("runway") || n.is("departure") || n.kind == Kind::Unknown
+                        }) =>
                 {
                     vias.push("A".into());
                 }

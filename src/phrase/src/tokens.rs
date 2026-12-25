@@ -6,7 +6,9 @@ use crate::numbers::{Elem, Number, evaluate, number_like, number_word};
 use crate::parse::{CallsignMatch, ParseCtx};
 use crate::scan::{Scan, scan};
 use crate::station::name_for;
-use crate::words::{PAIRS, concept, fold, fuzzy_concept, letter_like, letter_of};
+use crate::words::{
+    PAIRS, concept, fold, fuzzy_concept, letter_like, letter_of, sounds_like_letter,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -500,6 +502,14 @@ fn unglue(raw: &str, lang: Lang) -> Option<Vec<Kind>> {
     if !raw.is_ascii() || !(6..=40).contains(&raw.len()) {
         return None;
     }
+    // Trying every cut is slow: only for words that begin or end with a letter's name.
+    let edge = (3..=raw.len().min(9)).any(|n| {
+        sounds_like_letter(&raw[..n]).is_some()
+            || sounds_like_letter(&raw[raw.len() - n..]).is_some()
+    });
+    if !edge {
+        return None;
+    }
     let part = |p: &str| -> Option<(Kind, usize)> {
         if let Some(e @ Elem::Digit(_)) = number_word(p, lang) {
             return Some((Kind::Piece(e), 0));
@@ -532,9 +542,16 @@ fn unglue(raw: &str, lang: Lang) -> Option<Vec<Kind>> {
         .filter(|(cost, kinds)| *cost <= 2 && kinds.len() >= 2)
         .map(|(_, kinds)| kinds)
         .or_else(|| {
-            // "alphabo": a whole letter and the stump of another.
-            let at = (raw.len() - 3..=raw.len() - 2).find(|at| letter_of(&raw[..*at]).is_some())?;
-            Some(vec![Kind::Letter(letter_of(&raw[..at])?), Kind::Unknown])
+            // "alphabo", "mickacar", "zuzulo": a whole letter and the stump of another.
+            let whole = |p: &str| letter_of(p).or_else(|| sounds_like_letter(p));
+            let first = (raw.len() - 4..=raw.len() - 2)
+                .rev()
+                .find_map(|at| whole(&raw[..at]));
+            if let Some(c) = first {
+                return Some(vec![Kind::Letter(c), Kind::Unknown]);
+            }
+            let last = (2..=3).find_map(|at| whole(&raw[at..]))?;
+            Some(vec![Kind::Unknown, Kind::Letter(last)])
         })
 }
 
@@ -575,7 +592,8 @@ fn nearly_own(tokens: &[Token], units: &[String], cs: &Callsign, lang: Lang) -> 
                 }
             };
             let to = if tokens.get(gap).is_some_and(unclear) {
-                end(gap + 1)
+                // "zulo, zuluzo, delta": the stump may also be one letter too many.
+                end(gap + 1).or_else(|| spelled(units, gap + 1, &full[at..]))
             } else if only_letters {
                 end(gap)
             } else {
