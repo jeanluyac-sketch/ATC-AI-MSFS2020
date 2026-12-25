@@ -408,7 +408,13 @@ impl Engine {
         if !pending.hard {
             return None;
         }
-        let all = pending.action.readback();
+        let mut all = pending.action.readback();
+        // Only the altimeter setting is owed, but a runway said with it has to be the right one.
+        if let Action::ExpectApproach { runway, .. } = &pending.action
+            && p.items.iter().any(|i| matches!(i, Item::Runway(_)))
+        {
+            all.push(Item::Runway(runway.clone()));
+        }
         let first = check_readback(&all, p);
         if !is_reply(p) && first != Readback::Complete {
             return None;
@@ -662,7 +668,11 @@ impl Engine {
                         } else {
                             // First a heading to the final course.
                             self.vector(w, a, &runway)
-                                .unwrap_or(Action::ExpectApproach { name, runway })
+                                .unwrap_or(Action::ExpectApproach {
+                                    name,
+                                    runway,
+                                    altimeter: self.st.qnh,
+                                })
                         }]
                     }
                     _ => self.vector(w, a, &runway).map_or_else(not_now, |v| vec![v]),

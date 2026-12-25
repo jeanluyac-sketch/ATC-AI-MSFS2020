@@ -556,7 +556,7 @@ fn going_back_to_the_previous_station_and_vanishing_for_ten_minutes() {
 
 /// One sentence or more for every intent of doc 05 §8.
 const SENTENCES: &[&str] = &[
-    "request IFR clearance to Boreal Ficticio",
+    "request IFR clearance to Boreal",
     "request VFR departure",
     "request pushback",
     "request taxi",
@@ -724,7 +724,7 @@ fn clearance(b: &mut Bench) {
 fn a_readback_in_pieces_adds_up_and_repeating_it_changes_nothing() {
     let mut b = manual();
     clearance(&mut b);
-    b.pilot("Cleared to Boreal Ficticio airport, runway 27, ZZ-DMO");
+    b.pilot("Cleared to Boreal airport, runway 27, ZZ-DMO");
     assert!(b.engine.view().assigned.squawk.is_none());
     let squawk = match b.engine.view().pending {
         Some(Action::IfrClearance { squawk, .. }) => squawk,

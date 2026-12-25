@@ -93,11 +93,19 @@ impl Engine {
     pub(crate) fn open_strip(&mut self, station: &Station, action: &Action) -> u64 {
         let id = self.next_strip;
         self.next_strip += 1;
-        let owed = action.readback();
-        let mut items: Vec<StripItem> = owed
-            .iter()
-            .map(|i| strip_item(i, ItemCheck::Pending))
-            .collect();
+        let mut owed = action.readback();
+        let mut items = Vec::new();
+        if let Action::Taxi {
+            runway: Some(r), ..
+        } = action
+        {
+            owed.retain(|i| !matches!(i, Item::Runway(x) | Item::HoldShort(x) if x == r));
+            items.push(taxi_end(r));
+        }
+        items.extend(
+            owed.iter()
+                .filter_map(|i| strip_item(i, ItemCheck::Pending)),
+        );
         items.extend(extra_items(action));
         self.strips.push((
             id,
@@ -137,12 +145,15 @@ impl Engine {
         let Some((_, s)) = self.strips.iter_mut().find(|s| s.0 == id) else {
             return;
         };
-        let row = |i: &Item| strip_item(i, ItemCheck::Pending);
         let has = |items: &[Item], it: &StripItem| {
-            items
-                .iter()
-                .map(row)
-                .any(|r| r.label == it.label && r.value == it.value)
+            items.iter().any(|i| {
+                let end = match i {
+                    Item::Runway(r) | Item::HoldShort(r) => Some(taxi_end(r)),
+                    _ => None,
+                };
+                let mut rows = strip_item(i, it.check).into_iter().chain(end);
+                rows.any(|r| r.label == it.label && r.value == it.value)
+            })
         };
         for it in s.items.iter_mut().filter(|i| i.check != ItemCheck::Info) {
             it.check = if has(wrong, it) {
@@ -163,52 +174,62 @@ pub(crate) fn mhz(hz: u32) -> String {
 
 fn title(action: &Action) -> &'static str {
     match action {
-        Action::IfrClearance { .. } => "AUTORIZAÇÃO IFR",
-        Action::Pushback { .. } => "PUSHBACK",
-        Action::Taxi { .. } => "TÁXI",
-        Action::CrossRunway { .. } => "CRUZAR PISTA",
-        Action::HoldPosition => "MANTER POSIÇÃO",
-        Action::TaxiCorrection { .. } => "NOVA ROTA DE TÁXI",
-        Action::LineUp { .. } => "ALINHAR E MANTER",
-        Action::Takeoff { .. } | Action::VfrTakeoff { .. } => "DECOLAGEM",
-        Action::Land { .. } => "POUSO",
-        Action::TouchAndGo { .. } => "TOQUE E ARREMETIDA",
-        Action::ContinueApproach { .. } => "CONTINUAR APROXIMAÇÃO",
-        Action::GoAround { .. } => "ARREMETER",
-        Action::Circuit { .. } => "CIRCUITO",
-        Action::ExitRunway { .. } => "LIVRAR PISTA",
-        Action::Climb { .. } => "SUBIR",
-        Action::Descend { .. } => "DESCER",
-        Action::Heading { .. } => "PROA",
-        Action::Direct { .. } => "DIRETO",
-        Action::Speed { .. } => "VELOCIDADE",
-        Action::ResumeNav => "NAVEGAÇÃO PRÓPRIA",
-        Action::ClearApproach { .. } => "APROXIMAÇÃO",
-        Action::AssignStar { .. } => "CHEGADA",
-        _ => "INSTRUÇÃO",
+        Action::IfrClearance { .. } => "Autorização do voo",
+        Action::Pushback { .. } => "Pushback",
+        Action::Taxi { .. } => "Táxi",
+        Action::CrossRunway { .. } => "Cruzar pista",
+        Action::HoldPosition => "Manter posição",
+        Action::TaxiCorrection { .. } => "Nova rota de táxi",
+        Action::LineUp { .. } => "Alinhar e manter",
+        Action::Takeoff { .. } | Action::VfrTakeoff { .. } => "Decolagem",
+        Action::Land { .. } => "Pouso",
+        Action::TouchAndGo { .. } => "Toque e arremetida",
+        Action::ContinueApproach { .. } => "Continuar aproximação",
+        Action::GoAround { .. } => "Arremeter",
+        Action::Circuit { .. } => "Circuito",
+        Action::ExitRunway { .. } => "Livrar pista",
+        Action::Climb { .. } => "Subir",
+        Action::Descend { .. } => "Descer",
+        Action::Heading { .. } => "Proa",
+        Action::Direct { .. } => "Direto",
+        Action::Speed { .. } => "Velocidade",
+        Action::ResumeNav => "Navegação própria",
+        Action::ClearApproach { .. } => "Aproximação",
+        Action::AssignStar { .. } => "Chegada",
+        _ => "Instrução",
     }
 }
 
-fn strip_item(item: &Item, check: ItemCheck) -> StripItem {
+/// The runway of a taxi clearance and its holding point are one row.
+fn taxi_end(runway: &str) -> StripItem {
+    StripItem {
+        label: "Até".into(),
+        value: format!("pista {runway}"),
+        check: ItemCheck::Pending,
+    }
+}
+
+fn strip_item(item: &Item, check: ItemCheck) -> Option<StripItem> {
     let (label, value) = match item {
-        Item::Runway(r) => ("PISTA", r.clone()),
-        Item::HoldShort(r) => ("ANTES DA", r.clone()),
-        Item::CrossRunway(r) => ("CRUZAR", r.clone()),
-        Item::Altitude(ft) => ("ALTITUDE", format!("{ft} ft")),
-        Item::Heading(h) => ("PROA", format!("{h:03}")),
-        Item::Speed(kt) => ("VELOCIDADE", format!("{kt} kt")),
-        Item::Squawk(c) => ("SQUAWK", format!("{c:04}")),
-        Item::Frequency(hz) => ("FREQUÊNCIA", mhz(*hz)),
-        Item::Limit(l) => ("ATÉ", l.clone()),
-        Item::Via(v) => ("VIA", v.join(" ")),
-        Item::Clearance(_) => ("AUTORIZAÇÃO", "sim".into()),
+        // The title says it.
+        Item::Clearance(_) => return None,
+        Item::Runway(r) => ("Pista", r.clone()),
+        Item::HoldShort(r) => ("Antes da", r.clone()),
+        Item::CrossRunway(r) => ("Cruzar", r.clone()),
+        Item::Altitude(ft) => ("Altitude", format!("{ft} pés")),
+        Item::Heading(h) => ("Proa", format!("{h:03}")),
+        Item::Speed(kt) => ("Velocidade", format!("{kt} kt")),
+        Item::Squawk(c) => ("Transponder", format!("{c:04}")),
+        Item::Frequency(hz) => ("Frequência", mhz(*hz)),
+        Item::Limit(l) => ("Até", l.clone()),
+        Item::Via(v) => ("Via", v.join(", ")),
         Item::Altimeter(a) => ("QNH", a.hpa.to_string()),
     };
-    StripItem {
+    Some(StripItem {
         label: label.into(),
         value,
         check,
-    }
+    })
 }
 
 /// Values worth seeing that need no readback.
@@ -220,17 +241,17 @@ fn extra_items(action: &Action) -> Vec<StripItem> {
     };
     let mut out = Vec::new();
     match action {
-        Action::IfrClearance { sid: Some(sid), .. } => out.push(info("SAÍDA", sid.clone())),
+        Action::IfrClearance { sid: Some(sid), .. } => out.push(info("Saída", sid.clone())),
         Action::Taxi { vias, parking, .. } | Action::TaxiCorrection { vias, parking, .. } => {
             if !vias.is_empty() {
-                out.push(info("VIA", vias.join(" ")));
+                out.push(info("Via", vias.join(", ")));
             }
-            out.extend(parking.as_ref().map(|p| info("BOX", p.clone())));
+            out.extend(parking.as_ref().map(|p| info("Box", p.clone())));
         }
         Action::ClearApproach { name, .. } | Action::AssignStar { name } => {
-            out.push(info("NOME", name.clone()));
+            out.push(info("Nome", name.clone()));
         }
-        Action::Direct { fix } => out.push(info("FIXO", fix.clone())),
+        Action::Direct { fix } => out.push(info("Fixo", fix.clone())),
         _ => {}
     }
     let altimeter = match action {
@@ -239,7 +260,7 @@ fn extra_items(action: &Action) -> Vec<StripItem> {
         | Action::ClearApproach { altimeter, .. } => *altimeter,
         _ => None,
     };
-    out.extend(altimeter.map(|a| strip_item(&Item::Altimeter(a), ItemCheck::Info)));
+    out.extend(altimeter.and_then(|a| strip_item(&Item::Altimeter(a), ItemCheck::Info)));
     let wind = match action {
         Action::Takeoff { wind, .. }
         | Action::VfrTakeoff { wind, .. }
@@ -247,6 +268,58 @@ fn extra_items(action: &Action) -> Vec<StripItem> {
         | Action::TouchAndGo { wind, .. } => *wind,
         _ => None,
     };
-    out.extend(wind.map(|w| info("VENTO", format!("{:03}/{}", w.dir_mag, w.kt))));
+    out.extend(wind.map(|w| info("Vento", format!("{:03}/{}", w.dir_mag, w.kt))));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use atc_contracts::atc::{ClearanceVerb, Role};
+    use atc_contracts::geo::LatLon;
+
+    use super::*;
+    use crate::EngineConfig;
+
+    fn strip(action: &Action, wrong: &[Item]) -> (String, Vec<ItemCheck>) {
+        let mut e = Engine::new(EngineConfig::default());
+        let ground = Station {
+            id: "g".into(),
+            airport: "ZZAA".into(),
+            role: Role::Ground,
+            freq: 121_900_000,
+            name: "Aurora Ground".into(),
+            pos: LatLon { lat: 0.0, lon: 0.0 },
+            elev_ft: 0.0,
+            role_by_name: false,
+        };
+        let id = e.open_strip(&ground, action);
+        e.mark_strip(id, &[], wrong);
+        let s = e.view().strips.remove(0);
+        let values = s.items.iter().map(|i| i.value.as_str());
+        let line: Vec<&str> = std::iter::once(s.title.as_str()).chain(values).collect();
+        (line.join(" · "), s.items.iter().map(|i| i.check).collect())
+    }
+
+    #[test]
+    fn strips_say_only_what_matters() {
+        let taxi = Action::Taxi {
+            runway: Some("27".into()),
+            parking: None,
+            vias: vec!["B".into(), "E".into(), "A".into()],
+            crossings: vec![],
+            hold_short: Some("27".into()),
+            altimeter: None,
+            degraded: false,
+        };
+        let (line, checks) = strip(&taxi, &[Item::HoldShort("27".into())]);
+        assert_eq!(line, "Táxi · pista 27 · B, E, A");
+        assert_eq!(checks, [ItemCheck::Wrong, ItemCheck::Info]);
+        let push = Action::Pushback { facing_mag: None };
+        let verb = Item::Clearance(ClearanceVerb::Pushback);
+        assert_eq!(strip(&push, &[verb]).0, "Pushback");
+        assert_eq!(
+            strip(&Action::Climb { alt_ft: 5000 }, &[]).0,
+            "Subir · 5000 pés"
+        );
+    }
 }

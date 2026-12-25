@@ -242,7 +242,7 @@ impl Builder {
 ///
 /// Stands 5 and 6 lie east of 04/22 and only reach the rest of the airport by crossing it on D.
 pub fn alpha() -> RawAirport {
-    let mut b = Builder::new("ZZAA", "Aurora Ficticio", ALPHA_POS, 300.0, 1);
+    let mut b = Builder::new("ZZAA", "Aurora", ALPHA_POS, 300.0, 1);
     b.raw.tower = Some(b.frame.to_latlon(xy(-300.0, 250.0)));
 
     let main = b.runway(
@@ -341,7 +341,7 @@ fn bravo_pos() -> LatLon {
 
 /// ZZBB: runway 15/33 (true 158/338, variation 8 east), taxiways A to D, six stands, no Clearance nor Departure. BIAS under H6.
 pub fn bravo() -> RawAirport {
-    let mut b = Builder::new("ZZBB", "Boreal Ficticio", bravo_pos(), 1200.0, 6);
+    let mut b = Builder::new("ZZBB", "Boreal", bravo_pos(), 1200.0, 6);
     b.raw.magvar = 8.0;
     let (center, u) = (xy(120.0, 80.0), unit(158.0));
     let at = |s: f64, off: f64| along(along(center, u, s), right(u), off);

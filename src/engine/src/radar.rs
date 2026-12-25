@@ -149,6 +149,7 @@ impl Engine {
                 return Some(Next::Say(Action::ExpectApproach {
                     name: p.name.clone(),
                     runway,
+                    altimeter: st.qnh,
                 }));
             }
             let wind = self.wind(w).filter(|_| self.weather_valid(w, a));

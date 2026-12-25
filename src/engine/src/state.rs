@@ -9,7 +9,7 @@ use atc_contracts::atc::{
 use atc_contracts::geo::{LatLon, distance_nm};
 use atc_contracts::sim::{FlightRules, Hz};
 use atc_contracts::ui::Strip;
-use atc_phrase::{Notice, Readback, RenderCtx, render, render_notice, render_with_altimeter};
+use atc_phrase::{Notice, Readback, RenderCtx, render, render_notice};
 
 use crate::World;
 use crate::permit::Blocked;
@@ -628,9 +628,6 @@ impl Engine {
             {
                 render_notice(Notice::Identified, None, &ctx)
             }
-            Action::ExpectApproach { .. } if let Some(qnh) = self.st.qnh => {
-                render_with_altimeter(action, qnh, &ctx)
-            }
             _ => render(action, &ctx),
         }
     }
@@ -659,8 +656,8 @@ impl Engine {
             Action::Atis(_) => return,
             Action::Taxi { altimeter, .. }
             | Action::Descend { altimeter, .. }
+            | Action::ExpectApproach { altimeter, .. }
             | Action::ClearApproach { altimeter, .. } => *altimeter,
-            Action::ExpectApproach { .. } => self.st.qnh,
             _ => None,
         };
         self.st.qnh_told = said.or(self.st.qnh_told);

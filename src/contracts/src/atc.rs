@@ -243,6 +243,7 @@ pub enum Action {
     ExpectApproach {
         name: String,
         runway: String,
+        altimeter: Option<Altimeter>,
     },
     // Handoff
     Handoff {
@@ -395,6 +396,9 @@ impl Action {
             Action::Handoff { freq, .. } | Action::RedirectTo { freq, .. } => {
                 vec![Item::Frequency(*freq)]
             }
+            Action::ExpectApproach { altimeter, .. } => {
+                altimeter.map(Item::Altimeter).into_iter().collect()
+            }
             Action::HoldPosition
             | Action::ContinueApproach { .. }
             | Action::ExitRunway { .. }
@@ -405,7 +409,6 @@ impl Action {
             | Action::Atis(_)
             | Action::Traffic { .. }
             | Action::WindAndRunway { .. }
-            | Action::ExpectApproach { .. }
             | Action::ReadbackCorrect
             | Action::CorrectReadback { .. }
             | Action::RequestReadback { .. }
@@ -729,8 +732,9 @@ mod tests {
                 A::ExpectApproach {
                     name: "ILS 27L".into(),
                     runway: r(),
+                    altimeter,
                 },
-                vec![],
+                vec![I::Altimeter(altimeter.unwrap())],
                 false,
             ),
             (

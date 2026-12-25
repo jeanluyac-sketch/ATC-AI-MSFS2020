@@ -96,8 +96,8 @@ fn a_wrong_value_is_corrected_and_then_confirmed() {
     assert_eq!(said(&outs), ["CorrectReadback"], "{}", b.text());
     let strip = b.engine.view().strips.last().unwrap().clone();
     let of = |label: &str| strip.items.iter().find(|i| i.label == label).unwrap().check;
-    assert_eq!(of("ALTITUDE"), ItemCheck::Wrong);
-    assert_eq!(of("SQUAWK"), ItemCheck::Ok);
+    assert_eq!(of("Altitude"), ItemCheck::Wrong);
+    assert_eq!(of("Transponder"), ItemCheck::Ok);
     assert_eq!(b.engine.view().assigned.squawk, None);
     let outs = b.pilot("Climb to 5000 ft, ZZ-DMO");
     assert_eq!(said(&outs), ["ReadbackCorrect", "Handoff"], "{}", b.text());
@@ -109,7 +109,7 @@ fn a_wrong_value_is_corrected_and_then_confirmed() {
 fn missing_items_are_asked_for_and_two_failures_repeat_everything() {
     let mut b = manual();
     clearance(&mut b);
-    let outs = b.pilot("Cleared to Boreal Ficticio airport, runway 27, ZZ-DMO");
+    let outs = b.pilot("Cleared to Boreal airport, runway 27, ZZ-DMO");
     assert_eq!(said(&outs), ["RequestReadback"], "{}", b.text());
     let outs = b.pilot("Roger, ZZ-DMO");
     assert_eq!(said(&outs), ["IfrClearance"], "{}", b.text());
@@ -1140,4 +1140,43 @@ fn after_a_mayday_on_the_ground_only_a_new_request_moves_the_aircraft() {
     assert!(said(&b.run(60.0)).is_empty(), "{}", b.text());
     let outs = b.pilot("Aurora Tower, ZZ-DMO, ready for departure, runway 27");
     assert_eq!(said(&outs), ["Takeoff"], "{}", b.text());
+}
+
+#[test]
+fn the_expected_approach_owes_only_the_altimeter_setting() {
+    let mut b = Bench::new(0);
+    b.run_until(4000.0, |b| {
+        matches!(pending(b), Some(Action::ExpectApproach { .. }))
+    });
+    let Some(Action::ExpectApproach {
+        runway,
+        altimeter: Some(q),
+        ..
+    }) = pending(&b)
+    else {
+        panic!("{}", b.text())
+    };
+    let answer = |text: String| {
+        let mut e = b.engine.clone();
+        let tx = PilotTx {
+            text,
+            from: TxFrom::Pilot,
+            com: 1,
+            low_confidence: false,
+        };
+        let plan = e.plan_turn(&b.world(), &tx);
+        let outs = e.apply(&b.world(), &plan, plan.default, None);
+        let said: Vec<String> = said(&outs).iter().map(|s| s.to_string()).collect();
+        (said, e.view().pending.is_some())
+    };
+    let qnh = q.hpa;
+    assert_eq!(answer(format!("QNH {qnh}, ZZ-DMO")), (vec![], false));
+    let full = format!("QNH {qnh}, expect ILS approach runway {runway}, ZZ-DMO");
+    assert_eq!(answer(full), (vec![], false));
+    let wrong = ["CorrectReadback".to_string()].to_vec();
+    let other = format!("QNH {qnh}, expect ILS approach runway 09, ZZ-DMO");
+    assert_eq!(answer(other), (wrong.clone(), true));
+    assert_eq!(answer(format!("QNH {}, ZZ-DMO", qnh - 10)), (wrong, true));
+    let missing = ["RequestReadback".to_string()].to_vec();
+    assert_eq!(answer("Roger, ZZ-DMO".into()), (missing, true));
 }
