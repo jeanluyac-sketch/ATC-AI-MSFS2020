@@ -2,7 +2,7 @@
 
 "Compilar" é transformar o código em programa. Este guia usa só ferramentas gratuitas e não exige senha de administrador. Se você só quer experimentar, talvez baste pedir o zip pronto a quem já compilou.
 
-Receita usada neste projeto em 2026-12-25, com Rust 1.101.0 e w64devkit 2.12.1, em Windows 11 de 64 bits.
+Receita usada neste projeto em 2026-12-25, com Rust 1.101.0 e w64devkit 2.12.1, em Windows 11 de 64 bits. Reserve cerca de 10 GB livres no disco: testes e pacote compilam em pastas separadas, e só a pasta `target` passa de 4 GB.
 
 ## 1. Preparar (uma vez só)
 
@@ -97,4 +97,6 @@ Ele compila de novo, em pasta própria, por um motivo de privacidade: numa compi
 | `dlltool` não encontrado | Repita o passo 2 nesta janela |
 | `cargo` não é reconhecido | Feche e abra o PowerShell depois de instalar o Rust |
 | `ATC_VOICE_DIR` na mensagem de um teste | Faltou definir a variável dos testes com voz |
+| `No space left on device` | O disco encheu. Apague a pasta `target`; ela é refeita na próxima compilação |
+| `dlltool ... CreateProcess` | Falta o `as.exe` ao lado do `dlltool.exe`. Se ele estiver lá, tente de novo com `-j 3`: já ocorreu com o computador sobrecarregado |
 | Acesso negado ao gravar `atc-ai.exe` | Feche o programa antes de compilar |
