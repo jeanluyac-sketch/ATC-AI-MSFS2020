@@ -1327,3 +1327,54 @@ fn station_names_follow_the_profile() {
         );
     }
 }
+
+/// One stray digit, side or letter anywhere in a correct readback keeps it from being complete.
+#[test]
+fn a_stray_word_is_never_complete() {
+    let st = station();
+    let cs = registration();
+    let mut bad = Vec::new();
+    for profile in PROFILES {
+        let lang = profile.lang();
+        let c = ctx(&cs, &st, profile, 0);
+        let strays = match lang {
+            Lang::En => ["seven", "right", "golf", "or 31", "wrong"],
+            Lang::Pt => ["sete", "direita", "golf", "ou 31", "errado"],
+        };
+        for a in actions() {
+            let want = a.readback();
+            // Taxiways and procedure names are not checked, so a stray word may hide there.
+            let free = matches!(
+                a,
+                Action::Taxi { .. } | Action::TaxiCorrection { .. } | Action::IfrClearance { .. }
+            );
+            if want.is_empty() || free {
+                continue;
+            }
+            let said = pilot_readback(&a, &c).spoken;
+            let words: Vec<&str> = said.split(' ').collect();
+            for at in 0..=words.len() - 6 {
+                for stray in strays {
+                    // The next station is not checked. "golf RNAV zulu" and "right heading 270" are all said.
+                    let named = stray == "golf"
+                        && (matches!(a, Action::ClearApproach { .. })
+                            || at <= 2
+                                && matches!(a, Action::Handoff { .. } | Action::RedirectTo { .. }));
+                    let turn = stray == strays[1] && matches!(a, Action::Heading { .. });
+                    if named || turn {
+                        continue;
+                    }
+                    let mut words = words.clone();
+                    words.insert(at, stray);
+                    let text = words.join(" ");
+                    let heard = parse(&text, lang, &pctx(&cs));
+                    if check_readback(&want, &heard) == Readback::Complete {
+                        bad.push(format!("{text}\n    {:?}", heard.items));
+                    }
+                }
+            }
+        }
+    }
+    let sample: Vec<_> = bad.iter().step_by(bad.len() / 40 + 1).cloned().collect();
+    assert!(bad.is_empty(), "{}\n{}", bad.len(), sample.join("\n"));
+}

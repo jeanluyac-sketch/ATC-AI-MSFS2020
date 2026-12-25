@@ -330,7 +330,12 @@ impl Scanner<'_> {
         self.out.slots.push((slot, text));
         let item = classify(n, slot, side, next, self.ctx)
             .filter(|_| !(self.stranger && slot.strict() && slot == self.slot));
-        if side.is_some() {
+        if side.is_some()
+            && matches!(
+                item,
+                Some(Item::Runway(_) | Item::HoldShort(_) | Item::CrossRunway(_))
+            )
+        {
             self.used[i + 1] = true;
         }
         if let Some(before) = self.correcting.take() {
@@ -371,7 +376,14 @@ impl Scanner<'_> {
         let other = ["turn", "circuit", "position"]
             .iter()
             .any(|c| self.is(i + 2, c));
-        (!other).then_some(side)
+        // "31, Center Boreal 122.8": the station.
+        let station = side == 'C'
+            && self.t[(i + 2).min(self.t.len())..]
+                .iter()
+                .take(4)
+                .find(|t| t.kind != Kind::Unknown)
+                .is_some_and(|t| matches!(&t.kind, Kind::Num(n) if n.frac.is_some()));
+        (!other && !station).then_some(side)
     }
 
     fn near(&self, i: usize, back: usize, ahead: usize, concepts: &[&str]) -> bool {
