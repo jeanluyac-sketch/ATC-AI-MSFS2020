@@ -350,6 +350,7 @@ impl Session {
     }
 
     fn recognised(&mut self, id: u64, text: &str) {
+        let text = &*mend(text);
         if let Some(relay) = &mut self.talk.relay
             && let Some((_, said)) = relay.waiting.take_if(|w| w.0 == id)
         {
@@ -640,6 +641,42 @@ impl Session {
     }
 }
 
+/// What this recogniser systematically gets wrong inside numbers, only where nothing else fits:
+/// "nine or thousand" is "niner thousand", and it swallows a repeated digit, so that "one niner
+/// decimal six" is 119.6, since the air band starts at 118.
+fn mend(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let is = |i: usize, all: &[&str]| {
+        let word = words.get(i).map(|w| w.to_lowercase());
+        word.is_some_and(|w| all.contains(&w.trim_end_matches([',', '.'])))
+    };
+    let number = "zero one two three four five six seven eight nine niner hundred thousand twenty \
+                  um dois tres três quatro cinco seis meia sete oito nove cento";
+    let number: Vec<&str> = number.split(' ').collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let split = is(i, &["nine"]) && is(i + 1, &["or"]);
+        if split && is(i + 2, &["thousand", "hundred", "decimal"]) {
+            out.push("niner");
+            i += 2;
+            continue;
+        }
+        let starts = is(i, &["one", "um"]) && (i == 0 || !is(i - 1, &number));
+        let nine_or = is(i + 1, &["nine"]) && is(i + 2, &["or"]) && is(i + 3, &["decimal"]);
+        if starts
+            && (nine_or
+                || is(i + 1, &["eight", "nine", "niner", "oito", "nove"])
+                    && is(i + 2, &["decimal"]))
+        {
+            out.push(words[i]);
+        }
+        out.push(words[i]);
+        i += 1;
+    }
+    out.join(" ")
+}
+
 /// Band-limited, by windowed sinc: the recogniser takes 16 kHz.
 fn to_16k(pcm: &[i16], rate: u32) -> Vec<i16> {
     const LOBES: f64 = 8.0;
@@ -681,6 +718,28 @@ mod tests {
             voices.insert(voice);
         }
         assert_eq!(voices.len(), 10);
+    }
+
+    #[test]
+    fn numbers_are_mended_only_where_nothing_else_fits() {
+        let fixed = mend("Climb to Nine or thousand feet, one nine or decimal one.");
+        assert_eq!(
+            fixed,
+            "Climb to niner thousand feet, one one niner decimal one."
+        );
+        for same in [
+            "runway nine or two seven",
+            "one one eight decimal seven",
+            "one two one decimal niner",
+            "runway one eight, cleared to land",
+        ] {
+            assert_eq!(mend(same), same);
+        }
+        assert_eq!(mend("em um nove decimal, um"), "em um um nove decimal, um");
+        assert_eq!(
+            mend("Tower one eight decimal seven"),
+            "Tower one one eight decimal seven"
+        );
     }
 
     #[test]
