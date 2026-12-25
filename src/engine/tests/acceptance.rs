@@ -1,5 +1,4 @@
 //! Acceptance tests that try to make the engine go wrong (blueprint §§6 and 10, doc 05).
-//! A test marked `ignore = "BUG: ..."` shows a defect that is still open.
 
 mod common;
 
@@ -9,7 +8,9 @@ use atc_airport::{Airport, Resolution, ResolveCtx, synthetic};
 use atc_contracts::atc::{Action, Phase, Role};
 use atc_contracts::geo::{LatLon, distance_nm, norm360, offset};
 use atc_contracts::sim::TrafficTarget;
-use atc_engine::{Alert, Engine, EngineConfig, Output, Pm, PmAct, PmConfig, PilotTx, TxFrom, World};
+use atc_engine::{
+    Alert, Engine, EngineConfig, Output, PilotTx, Pm, PmAct, PmConfig, TxFrom, World,
+};
 use atc_phrase::{Intent, PmOrder};
 use atc_sim::demo::{DemoOrder, Fault};
 use common::{Bench, DT, alerts, said};
@@ -209,7 +210,11 @@ fn no_runway_on_occupied(b: &Bench, outs: &[Output], ctx: &str) {
                 .traffic
                 .iter()
                 .any(|t| t.on_ground && r.contains(a.frame.to_local(t.pos), 0.0));
-            assert!(!busy, "{ctx}: {action:?} with the runway occupied\n{}", b.text());
+            assert!(
+                !busy,
+                "{ctx}: {action:?} with the runway occupied\n{}",
+                b.text()
+            );
         }
     }
 }
@@ -230,7 +235,6 @@ fn ask(b: &Bench, w: &World, text: &str, com: u8) -> (atc_engine::TurnPlan, Engi
 // --- 1. safety: runway -----------------------------------------------------------------------
 
 #[test]
-#[ignore = "BUG: a take-off clearance stays in force when the runway becomes occupied"]
 fn takeoff_is_cancelled_when_the_runway_becomes_occupied() {
     let mut b = takeoff_pending();
     b.obeys = false;
@@ -242,7 +246,6 @@ fn takeoff_is_cancelled_when_the_runway_becomes_occupied() {
 }
 
 #[test]
-#[ignore = "BUG: an unread take-off clearance is repeated by T1 onto an occupied runway"]
 fn an_unread_takeoff_is_not_repeated_onto_an_occupied_runway() {
     let mut b = takeoff_pending();
     block(&mut b, "ZZAA", "27");
@@ -251,7 +254,6 @@ fn an_unread_takeoff_is_not_repeated_onto_an_occupied_runway() {
 }
 
 #[test]
-#[ignore = "BUG: an unread landing clearance blocks the go-around when the runway is occupied"]
 fn an_occupied_runway_ends_in_go_around_even_with_the_landing_unread() {
     let mut b = land_pending();
     b.order(DemoOrder::Land);
@@ -272,7 +274,6 @@ fn an_occupied_runway_ends_in_go_around_after_the_landing_was_read_back() {
 }
 
 #[test]
-#[ignore = "BUG: 'say again' issues the take-off clearance anew on an occupied runway"]
 fn say_again_does_not_repeat_takeoff_onto_an_occupied_runway() {
     let mut b = takeoff_pending();
     b.obeys = false;
@@ -283,7 +284,6 @@ fn say_again_does_not_repeat_takeoff_onto_an_occupied_runway() {
 }
 
 #[test]
-#[ignore = "BUG: a late read-back puts a take-off in force over an occupied runway"]
 fn a_readback_over_an_occupied_runway_does_not_put_takeoff_in_force() {
     let mut b = takeoff_pending();
     b.obeys = false;
@@ -296,7 +296,6 @@ fn a_readback_over_an_occupied_runway_does_not_put_takeoff_in_force() {
 }
 
 #[test]
-#[ignore = "BUG: traffic on final to the opposite runway end is ignored"]
 fn no_takeoff_against_traffic_on_final_from_the_other_end() {
     let mut b = at_the_hold();
     b.extra = vec![traffic_on_final(&b, "ZZAA", "09", 2.0)];
@@ -306,7 +305,6 @@ fn no_takeoff_against_traffic_on_final_from_the_other_end() {
 }
 
 #[test]
-#[ignore = "BUG: the plan key ignores traffic on final, so a stale plan clears take-off"]
 fn a_plan_made_before_traffic_appeared_on_final_is_decided_again() {
     let mut b = at_the_hold();
     let text = "Aurora Tower, ZZ-DMO, ready for departure, runway 27";
@@ -320,7 +318,6 @@ fn a_plan_made_before_traffic_appeared_on_final_is_decided_again() {
 }
 
 #[test]
-#[ignore = "BUG: after 'hold position' the earlier take-off clearance is still in force"]
 fn hold_position_cancels_the_takeoff_clearance() {
     let mut b = takeoff_pending();
     b.obeys = false;
@@ -336,7 +333,11 @@ fn hold_position_cancels_the_takeoff_clearance() {
     let warned = alerts(&outs)
         .iter()
         .any(|a| matches!(a, Alert::Incursion { .. }));
-    assert!(warned, "took off after 'hold position' unnoticed\n{}", b.text());
+    assert!(
+        warned,
+        "took off after 'hold position' unnoticed\n{}",
+        b.text()
+    );
 }
 
 fn abort(b: &mut Bench) {
@@ -348,7 +349,6 @@ fn abort(b: &mut Bench) {
 }
 
 #[test]
-#[ignore = "BUG: after a rejected take-off 'say again' clears for take-off again"]
 fn say_again_after_a_rejected_takeoff_does_not_clear_again() {
     let mut b = takeoff_pending();
     b.say_cue("Cotejar");
@@ -370,7 +370,6 @@ fn an_unread_takeoff_is_not_repeated_after_a_rejected_takeoff() {
 }
 
 #[test]
-#[ignore = "BUG: airborne, 'say again' issues the take-off clearance again"]
 fn say_again_after_lift_off_does_not_issue_takeoff_again() {
     let mut b = takeoff_pending();
     b.say_cue("Cotejar");
@@ -380,7 +379,6 @@ fn say_again_after_lift_off_does_not_issue_takeoff_again() {
 }
 
 #[test]
-#[ignore = "BUG: an unread landing clearance is repeated after the aircraft went around"]
 fn an_unread_landing_is_not_repeated_during_a_go_around() {
     let mut b = land_pending();
     b.order(DemoOrder::GoAround { alt_ft: 6000.0 });
@@ -390,7 +388,6 @@ fn an_unread_landing_is_not_repeated_during_a_go_around() {
 }
 
 #[test]
-#[ignore = "BUG: after a go-around 'say again' clears to land again"]
 fn say_again_after_a_go_around_does_not_clear_to_land() {
     let mut b = land_pending();
     b.say_cue("Cotejar");
@@ -401,7 +398,6 @@ fn say_again_after_a_go_around_does_not_clear_to_land() {
 }
 
 #[test]
-#[ignore = "BUG: a runway crossing clearance is repeated onto an occupied runway"]
 fn an_unread_crossing_is_not_repeated_onto_an_occupied_runway() {
     let mut b = manual();
     let a = b.airports.get("ZZAA").unwrap();
@@ -423,10 +419,7 @@ fn an_unread_crossing_is_not_repeated_onto_an_occupied_runway() {
 #[test]
 fn an_airport_without_a_tower_clears_nobody_for_the_runway() {
     let mut b = Bench::new(0);
-    for (mut raw, gone) in [
-        (synthetic::alpha(), "Tower"),
-        (synthetic::bravo(), "Tower"),
-    ] {
+    for (mut raw, gone) in [(synthetic::alpha(), "Tower"), (synthetic::bravo(), "Tower")] {
         raw.freqs.retain(|f| !f.name.contains(gone));
         let airport = Airport::build(&raw, b.airports.convention());
         let pos = b.world().ac.pos;
@@ -474,7 +467,6 @@ fn nobody_but_the_cleared_aircraft_can_read_the_takeoff_back() {
 // --- 1/4. safety: who answers ----------------------------------------------------------------
 
 #[test]
-#[ignore = "BUG: noise or another call sign on any frequency takes the aircraft over and drops the pending clearance"]
 fn a_transmission_that_says_nothing_does_not_change_the_controller() {
     for (text, low) in [
         ("Aurora Tower, ZZ-DMO, banana banana", false),
@@ -502,7 +494,6 @@ fn a_transmission_that_says_nothing_does_not_change_the_controller() {
 }
 
 #[test]
-#[ignore = "BUG: words said on one frequency are answered by the station tuned afterwards"]
 fn retuning_before_the_answer_does_not_move_the_request_to_another_station() {
     let mut b = at_the_hold();
     b.tune_role("ZZAA", Role::Ground);
@@ -742,11 +733,15 @@ fn a_readback_in_pieces_adds_up_and_repeating_it_changes_nothing() {
     b.pilot(&format!(
         "climb to 5000 ft, squawk {squawk}, frequency 119.1, ZZ-DMO"
     ));
-    assert_eq!(b.engine.view().assigned.squawk, Some(squawk), "{}", b.text());
+    assert_eq!(
+        b.engine.view().assigned.squawk,
+        Some(squawk),
+        "{}",
+        b.text()
+    );
 }
 
 #[test]
-#[ignore = "BUG: repeating an accepted read-back is corrected as a wrong one of the handoff that followed"]
 fn repeating_an_accepted_readback_is_not_answered_with_negative() {
     let mut b = manual();
     clearance(&mut b);
@@ -893,7 +888,13 @@ fn starting_in_the_middle_of_a_flight_presumes_no_clearance() {
             for o in e.tick(&w) {
                 assert!(
                     matches!(o, Output::PhaseChanged { .. })
-                        || matches!(&o, Output::Say { action: Action::Atis(_), .. })
+                        || matches!(
+                            &o,
+                            Output::Say {
+                                action: Action::Atis(_),
+                                ..
+                            }
+                        )
                         || matches!(o, Output::Alert(_) | Output::Route(_)),
                     "{phase:?}: {o:?}"
                 );
@@ -905,7 +906,6 @@ fn starting_in_the_middle_of_a_flight_presumes_no_clearance() {
 }
 
 #[test]
-#[ignore = "BUG: opened during the landing roll, the engine takes it for a take-off and taxis back to the runway"]
 fn opened_during_the_landing_roll_the_aircraft_is_taxied_in() {
     let mut b = Bench::new(0);
     b.run_until(5000.0, |b| {
@@ -945,7 +945,6 @@ fn radio_failure_code_stops_every_unasked_call() {
 }
 
 #[test]
-#[ignore = "BUG: after a mayday the Tower issues the take-off clearance again, unasked"]
 fn a_mayday_drops_the_pending_instruction_and_is_answered_on_the_ground_too() {
     let mut b = takeoff_pending();
     let outs = b.pilot("Mayday, mayday, mayday, Aurora Tower, ZZ-DMO, engine fire");
@@ -956,7 +955,6 @@ fn a_mayday_drops_the_pending_instruction_and_is_answered_on_the_ground_too() {
 }
 
 #[test]
-#[ignore = "BUG: VFR 'request frequency change' during a handoff leaves a read-back owed to nobody (debug assertion)"]
 fn a_frequency_change_request_during_a_handoff_does_not_panic() {
     let mut b = manual();
     clearance(&mut b);
@@ -1103,11 +1101,12 @@ fn three_hundred_random_pilots_break_no_invariant() {
 }
 
 #[test]
-#[ignore = "BUG: random pilots get runway clearances issued on an occupied runway"]
 fn random_pilots_are_never_cleared_onto_an_occupied_runway() {
     for seed in 0..100 {
         let mut r = Rng(seed * 7 + 1);
         let mut b = takeoff_pending();
+        // The clearance that sets the scene was given with the runway still free.
+        b.all.clear();
         let ctx = format!("seed {seed}");
         for _ in 0..30 {
             match r.below(4) {

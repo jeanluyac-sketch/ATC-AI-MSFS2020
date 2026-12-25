@@ -9,9 +9,10 @@ use atc_contracts::atc::{
 use atc_contracts::geo::{LatLon, distance_nm};
 use atc_contracts::sim::{FlightRules, Hz};
 use atc_contracts::ui::Strip;
-use atc_phrase::{Readback, RenderCtx, render};
+use atc_phrase::{Notice, Readback, RenderCtx, render, render_notice};
 
 use crate::World;
+use crate::permit::Blocked;
 use crate::values::speech_s;
 
 /// Application rules (doc 05 §1.2 P1): initial values, not calibrated.
@@ -99,6 +100,8 @@ pub enum SilentReason {
     Broadcast,
     Disconnected,
     NoSuchRadio,
+    /// The pilot left the frequency before the answer.
+    Retuned,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +179,8 @@ pub(crate) struct Pending {
     pub repeats: u32,
     /// A mistake was corrected, so the controller confirms the next correct readback.
     pub corrected: bool,
+    /// Said in these words; an instruction to stop, so it is said again soon.
+    pub words: Option<Rendered>,
     pub route: Option<TaxiRoute>,
     pub strip: Option<u64>,
 }
@@ -203,6 +208,9 @@ pub(crate) struct Key {
     pending: Option<Action>,
     tuned: Option<String>,
     occupied: Vec<String>,
+    /// Whether the runway allows line-up, take-off, landing and crossing now, and the decision.
+    permits: Vec<Result<(), Blocked>>,
+    decisions: [Option<&'static str>; 2],
     runways: Vec<Option<String>>,
     connected: bool,
 }
@@ -245,11 +253,19 @@ pub(crate) struct State {
     pub arr_runway: Option<String>,
     pub ready: bool,
     pub pushed: bool,
-    pub line_up_cleared: bool,
-    pub takeoff_cleared: bool,
+    /// Runway clearance read back and not yet used up, cancelled or replaced.
+    pub grant: Option<Action>,
+    /// The last instructions accepted, with who gave them.
+    pub accepted: Vec<(String, Action)>,
+    /// Emergency on the ground: nothing more is cleared until the pilot asks.
+    pub held: bool,
+    /// Lined up on this one instead of the assigned runway.
+    pub wrong_runway: Option<String>,
+    pub wrong_told: bool,
+    /// First seen moving along a runway: it may be taking off or landing.
+    pub unsure: bool,
     pub landed: bool,
     pub ended: bool,
-    pub land_cleared: bool,
     pub touch_and_go: bool,
     pub told_continue: bool,
     pub approach_cleared: bool,
@@ -315,11 +331,14 @@ impl State {
             arr_runway: None,
             ready: false,
             pushed: false,
-            line_up_cleared: false,
-            takeoff_cleared: false,
+            grant: None,
+            accepted: vec![],
+            held: false,
+            wrong_runway: None,
+            wrong_told: false,
+            unsure: false,
             landed: false,
             ended: false,
-            land_cleared: false,
             touch_and_go: false,
             told_continue: false,
             approach_cleared: false,
@@ -423,6 +442,7 @@ impl Engine {
         self.update_phase(w, &mut out);
         self.watch_squawk(w, &mut out);
         if !self.st.ended {
+            self.revalidate(w, &mut out);
             self.watch_radio(w, &mut out);
             self.watch_deviations(w, &mut out);
             self.speak_unasked(w, &mut out);
@@ -533,25 +553,43 @@ impl Engine {
                 .iter()
                 .map(|a| self.runway_in_use(w, a))
                 .collect(),
+            permits: self.permits(w),
+            decisions: [self.departure(w), self.landing(w)].map(|a| a.map(|a| a.name())),
             connected: w.connected,
         }
     }
 
-    /// Doc 05 §4.4.
-    fn check_invariants(&self) {
-        let st = &self.st;
-        debug_assert!(
-            st.handoff
-                .as_ref()
-                .is_none_or(|h| st.active.as_ref().is_none_or(|a| a.id != h.to.id)),
-            "a controller cannot hand off to itself"
-        );
-        debug_assert!(
-            st.pending.as_ref().is_none_or(|p| {
-                !p.hard || st.active.as_ref().is_some_and(|a| a.id == p.station.id)
-            }),
-            "only the active controller waits for a readback"
-        );
+    fn permits(&self, w: &World) -> Vec<Result<(), Blocked>> {
+        let (dep, arr) = (self.near(w), self.arr(w));
+        let mut ask: Vec<Action> = Vec::new();
+        if let Some(runway) = dep.and_then(|a| self.departure_runway(w, a)) {
+            let wind = None;
+            ask.push(Action::LineUp {
+                runway: runway.clone(),
+            });
+            ask.push(Action::Takeoff { runway, wind });
+        }
+        if let Some(runway) = arr.and_then(|a| self.landing_runway(w, a)) {
+            ask.push(Action::Land { runway, wind: None });
+        }
+        if let Some(id) = &self.st.crossing {
+            let runway = dep.and_then(|a| crate::surface::spoken_end(a, id));
+            ask.extend(runway.map(|runway| Action::CrossRunway { runway }));
+        }
+        ask.extend(self.st.pending.as_ref().map(|p| p.action.clone()));
+        ask.extend(self.st.grant.clone());
+        ask.iter().map(|a| self.runway_permit(w, a)).collect()
+    }
+
+    /// Doc 05 §4.4. A state that breaks them is put right: the flight goes on.
+    fn check_invariants(&mut self) {
+        let active = self.st.active.as_ref().map(|s| s.id.clone());
+        let own = |h: &mut Handoff| active.as_ref() == Some(&h.to.id);
+        self.st.handoff.take_if(own);
+        let orphan = |p: &Pending| p.hard && active.as_ref() != Some(&p.station.id);
+        if self.st.pending.as_ref().is_some_and(orphan) {
+            self.drop_pending();
+        }
     }
 
     pub(crate) fn render_ctx<'a>(&'a self, station: &'a Station) -> RenderCtx<'a> {
@@ -566,6 +604,12 @@ impl Engine {
     }
 
     pub(crate) fn render(&self, station: &Station, action: &Action) -> Rendered {
+        if let Action::AckEmergency { pan, .. } = action
+            && self.st.grounded
+        {
+            let notice = Notice::EmergencyOnGround { pan: *pan };
+            return render_notice(notice, None, &self.render_ctx(station));
+        }
         render(action, &self.render_ctx(station))
     }
 

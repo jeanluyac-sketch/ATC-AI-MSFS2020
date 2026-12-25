@@ -51,6 +51,9 @@ pub struct TurnPlan {
     pub low_confidence: bool,
 }
 
+/// Two frequencies closer than this are the same channel.
+const CHANNEL_HZ: u32 = 12_500;
+
 /// Result of a readback and what is still owed after it.
 struct Verdict {
     result: Readback,
@@ -181,6 +184,21 @@ impl Engine {
         if !w.connected {
             return vec![Output::Silent(SilentReason::Disconnected)];
         }
+        // Whoever heard it answers on that frequency; the pilot is no longer there.
+        if let Some(heard) = &plan.station
+            && let Some(radio) = w.radios.com.iter().find(|r| r.index == plan.com)
+            && heard.freq.abs_diff(radio.active) >= CHANNEL_HZ
+        {
+            let complete = |v: &Verdict| v.result == Readback::Complete;
+            if !plan.low_confidence
+                && let Some(v) = self.verdict(heard, &plan.parsed).filter(complete)
+            {
+                self.settle(w, v, &mut out);
+            }
+            out.push(Output::Silent(SilentReason::Retuned));
+            self.touch(w);
+            return out;
+        }
         let chosen = plan.options.get(option).map(|o| o.action.clone());
         let fresh = plan.version == self.version && self.key == Some(self.key_of(w));
         let again;
@@ -228,19 +246,28 @@ impl Engine {
             Some(Action::RedirectTo { .. })
         );
         let active = self.st.active.as_ref().is_some_and(|a| a.id == station.id);
-        if option.is_some() && !informs(station.role) && !redirects {
+        // Not understood: the answer is a question and nothing else changes.
+        let noise = plan.low_confidence
+            || matches!(plan.parsed.callsign, CallsignMatch::Other(_))
+            || matches!(option.as_ref().map(|o| &o.action), Some(Action::SayAgain));
+        if option.is_some() && !noise && !informs(station.role) && !redirects {
             self.take_over(w, &station, &mut out);
         } else if active {
             self.st.lost = false;
         }
-        let understood =
-            !plan.low_confidence && !matches!(plan.parsed.callsign, CallsignMatch::Other(_));
-        if understood {
+        if !noise {
             self.absorb(w, &station, &plan.parsed, &mut out);
         }
         let Some(PlannedAction { action, rendered }) = option else {
             self.touch(w);
             return out;
+        };
+        // Taking the aircraft over or its words may have changed what is possible.
+        let (action, rendered) = if self.runway_permit(w, &action).is_err() {
+            let action = self.refusal(w, &action);
+            (action.clone(), self.render(&station, &action))
+        } else {
+            (action, rendered)
         };
         let rendered = match text {
             Some(t)
@@ -261,22 +288,14 @@ impl Engine {
             Action::RadarContact { .. } | Action::ReadbackCorrect
         );
         self.say(w, &station, action, Some(rendered), &mut out);
-        if repeat && let Some(last) = self.last_instruction(&station) {
-            self.say(w, &station, last, None, &mut out);
+        if repeat && let Some((last, words)) = self.say_again(w, &station) {
+            self.say(w, &station, last, words, &mut out);
         }
         if goes_on {
             self.follow_up(w, &mut out);
         }
         self.touch(w);
         out
-    }
-
-    fn last_instruction(&self, s: &Station) -> Option<Action> {
-        let pending = self.st.pending.as_ref().filter(|p| p.station.id == s.id);
-        pending.map(|p| p.action.clone()).or_else(|| {
-            let last = self.st.last_said.as_ref();
-            last.filter(|l| l.0.id == s.id).map(|l| l.1.clone())
-        })
     }
 
     /// Effects of what the pilot said, whatever the answer.
@@ -304,6 +323,9 @@ impl Engine {
         }
         let now = self.clock;
         let st = &mut self.st;
+        if moves(p.intent) {
+            st.held = false;
+        }
         match p.intent {
             Intent::ReportReady | Intent::RequestTakeoff | Intent::RequestLineUp => {
                 st.ready = true;
@@ -327,12 +349,11 @@ impl Engine {
                 } else {
                     Emergency::Pan
                 };
-                st.emergency = level;
-                self.drop_pending();
-                out.push(Output::Alert(Alert::Emergency(level)));
+                self.declare(w, level, out);
             }
             Intent::CancelEmergency => {
                 st.emergency = Emergency::None;
+                st.held = false;
                 out.push(Output::Alert(Alert::Emergency(Emergency::None)));
             }
             Intent::Unable => {
@@ -347,6 +368,7 @@ impl Engine {
             Intent::RequestFrequencyChange if self.rules(w) == FlightRules::Vfr => {
                 self.drop_pending();
                 self.st.active = None;
+                self.st.handoff = None;
             }
             _ => {}
         }
@@ -391,6 +413,16 @@ impl Engine {
         if !is_reply(p) && first != Readback::Complete {
             return None;
         }
+        // Said once more, perhaps because nobody confirmed it. A new value for the same thing is
+        // still a mistake.
+        let known = |(by, a): &(String, Action)| {
+            *by == s.id
+                && a.name() != pending.action.name()
+                && check_readback(&a.readback(), p) == Readback::Complete
+        };
+        if first != Readback::Complete && self.st.accepted.iter().any(known) {
+            return None;
+        }
         let owed = |items: &[Item]| -> Vec<Item> {
             pending
                 .left
@@ -430,7 +462,7 @@ impl Engine {
             }
             I::RadioCheck => return vec![Action::RadioCheck],
             I::SayAgain => {
-                return vec![match self.last_instruction(s) {
+                return vec![match self.say_again(w, s) {
                     Some(_) => Action::RepeatLast,
                     None => Action::SayAgain,
                 }];
@@ -463,6 +495,8 @@ impl Engine {
             };
             let again = pending.failures >= 1;
             return match v.result {
+                // The clearance ended meanwhile; `apply` says so.
+                Readback::Complete if self.runway_permit(w, &pending.action).is_err() => vec![],
                 Readback::Complete => {
                     let confirm =
                         pending.corrected || matches!(pending.action, Action::IfrClearance { .. });
@@ -502,6 +536,11 @@ impl Engine {
     fn serve(&self, w: &World, s: &Station, p: &Parsed) -> Vec<Action> {
         use Intent as I;
         use Phase as P;
+        if self.st.held && moves(p.intent) {
+            let mut later = self.clone();
+            later.st.held = false;
+            return later.serve(w, s, p);
+        }
         let phase = self.st.phase;
         let unable = |reason| vec![Action::Unable { reason }];
         let or_no_data =
@@ -541,15 +580,11 @@ impl Engine {
             I::ReportReady | I::RequestTakeoff | I::RequestLineUp => match phase {
                 P::HoldingShort | P::LinedUp => self.need(w, s, Role::Tower, || {
                     let runway = self.near(w).and_then(|a| self.departure_runway(w, a));
-                    match (self.takeoff_or_wait(w), runway) {
-                        (a, Some(runway))
-                            if p.intent == I::RequestLineUp
-                                && phase == P::HoldingShort
-                                && !matches!(a[..], [Action::HoldPosition]) =>
-                        {
-                            vec![Action::LineUp { runway }]
-                        }
-                        (a, _) => a,
+                    let enter = runway.map(|runway| Action::LineUp { runway });
+                    match enter.filter(|_| p.intent == I::RequestLineUp && phase == P::HoldingShort)
+                    {
+                        Some(a) if self.runway_permit(w, &a).is_ok() => vec![a],
+                        _ => self.takeoff_or_wait(w),
                     }
                 }),
                 P::TaxiOut => vec![Action::Roger],
@@ -803,9 +838,27 @@ impl Engine {
             {
                 self.landing(w).map_or(vec![Action::Roger], |a| vec![a])
             }
+            // Going up or coming down: only the pilot knows.
+            P::TakeoffRoll if self.st.unsure => vec![Action::SayAgain],
             _ => right_place(),
         }
     }
+}
+
+/// Asks to move on the ground.
+fn moves(intent: Intent) -> bool {
+    matches!(
+        intent,
+        Intent::ReportReady
+            | Intent::RequestTakeoff
+            | Intent::RequestLineUp
+            | Intent::RequestTaxi
+            | Intent::RequestProgressiveTaxi
+            | Intent::RequestParking
+            | Intent::RequestPushback
+            | Intent::RequestRunwayCrossing
+            | Intent::RequestVfrDeparture
+    )
 }
 
 /// Answers rather than asks.

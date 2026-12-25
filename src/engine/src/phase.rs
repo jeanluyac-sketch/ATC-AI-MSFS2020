@@ -1,18 +1,21 @@
 //! Flight phases from telemetry and clearances in force (doc 05 §3).
 
-use atc_airport::{Airport, Element, TaxiEvent};
-use atc_contracts::atc::{Action, Phase, Zone};
+use atc_airport::{Airport, Element, End, TaxiEvent};
+use atc_contracts::atc::{Action, Phase, Role, Zone};
 use atc_contracts::geo::{Xy, bearing_true, diff180, distance_nm};
 use atc_contracts::sim::FlightRules;
 
 use crate::World;
 use crate::controllers::on_surface;
+use crate::permit::runway_of;
 use crate::state::{Alert, Emergency, Engine, Output};
 
 const NM: f64 = 1852.0;
 /// Ground contact must last this long to be believed.
 const CONTACT_S: f64 = 2.0;
 const ROLL_KT: f64 = 40.0;
+/// Faster than this along a runway is a take-off or a landing, not a line-up.
+const MOVING_KT: f64 = 15.0;
 const TAXI_KT: f64 = 30.0;
 
 /// Where the aircraft is relative to a landing runway.
@@ -106,6 +109,12 @@ impl Engine {
                 self.st.dep = self.near(w).map(|a| a.icao.clone());
             }
             let to = self.infer(w);
+            let along = self.aligned(w);
+            self.st.unsure = along.is_some() && ac.gs_kt > MOVING_KT;
+            self.st.roll_peak_kt = ac.gs_kt;
+            if self.st.dep_runway.is_none() {
+                self.st.dep_runway = along;
+            }
             return self.set_phase(w, to, out);
         }
         // A session that ended starts again when the engines do.
@@ -148,12 +157,36 @@ impl Engine {
         }
     }
 
+    /// End of the runway under the aircraft that it is pointing along, which tells a line-up from
+    /// a crossing.
+    fn aligned(&self, w: &World) -> Option<String> {
+        let id = self.on_runway(w)?;
+        let r = self.near(w)?.runways.iter().find(|r| r.id == id)?;
+        let along = |e: &&End| diff180(e.heading_true, w.ac.hdg_true).abs() <= 20.0;
+        r.ends.iter().find(along)?.name.clone()
+    }
+
+    /// On another runway than the assigned one; the other way along the same one may be a
+    /// backtrack.
+    fn line_up_on(&mut self, a: &Airport, aligned: Option<String>) {
+        let st = &mut self.st;
+        let assigned = st.dep_runway.as_ref().and_then(|r| a.end(r));
+        let told = st.taxi_done || st.ifr_cleared || st.grant.is_some();
+        let same = |e: atc_airport::RunwayEnd| aligned.as_ref().is_some_and(|x| e.runway.is(x));
+        match assigned.map(same) {
+            Some(false) if told => (st.wrong_runway, st.wrong_told) = (aligned, false),
+            Some(true) if told => {}
+            _ => st.dep_runway = aligned,
+        }
+    }
+
     fn lift_off(&mut self, w: &World, out: &mut Vec<Output>) {
         let dep = self.near(w).map(|a| a.icao.clone());
         let st = &mut self.st;
-        st.takeoff_cleared = false;
-        st.line_up_cleared = false;
-        st.land_cleared = false;
+        st.grant = None;
+        st.held = false;
+        st.wrong_runway = None;
+        st.unsure = false;
         st.landed = false;
         st.told_continue = false;
         st.ready = false;
@@ -192,15 +225,7 @@ impl Engine {
         } else {
             0.0
         };
-        // Heading of the runway under the aircraft, for telling a line-up from a crossing.
-        let aligned = at.runway.as_ref().and_then(|id| {
-            let r = a.runways.iter().find(|r| r.id == *id)?;
-            r.ends
-                .iter()
-                .find(|e| diff180(e.heading_true, ac.hdg_true).abs() <= 20.0)?
-                .name
-                .clone()
-        });
+        let aligned = self.aligned(w);
         let crossing = at
             .runway
             .as_ref()
@@ -213,7 +238,7 @@ impl Engine {
                 (ac.gs_kt > 5.0).then_some(P::TaxiOut)
             }
             P::TaxiOut | P::HoldingShort if on_runway && aligned.is_some() && !crossing => {
-                self.st.dep_runway = aligned;
+                self.line_up_on(a, aligned);
                 Some(if ac.gs_kt > ROLL_KT {
                     P::TakeoffRoll
                 } else {
@@ -227,21 +252,53 @@ impl Engine {
                     && self.st.route.is_none()
                     && at.nearest_hold.as_ref().is_some_and(|h| {
                         let ours = runway.as_ref().and_then(|r| a.end(r));
-                        h.distance_m < 40.0 && ours.is_some_and(|e| e.runway.id == h.runway)
+                        // Most of the runway ahead, or it is the hold of the other end.
+                        let ahead = |e: &atc_airport::RunwayEnd| {
+                            let p = a.frame.to_local(ac.pos);
+                            let (x, y) = (p.x - e.end.threshold.x, p.y - e.end.threshold.y);
+                            let (sin, cos) = e.end.heading_true.to_radians().sin_cos();
+                            e.runway.length_m - (x * sin + y * cos)
+                        };
+                        h.distance_m < 40.0
+                            && ours.is_some_and(|e| {
+                                e.runway.id == h.runway && ahead(&e) > 0.4 * e.runway.length_m
+                            })
                     });
                 held.then_some(P::HoldingShort)
             }
-            P::LinedUp if ac.gs_kt > ROLL_KT => Some(P::TakeoffRoll),
+            P::LinedUp | P::TakeoffRoll
+                if self.st.unsure && ac.gs_kt < self.st.roll_peak_kt - 10.0 =>
+            {
+                // Slowing down with no clearance to take off: it has just landed.
+                self.st.unsure = false;
+                self.st.landed = true;
+                self.st.arr_runway = aligned.or(self.st.dep_runway.take());
+                Some(P::Landing)
+            }
+            P::LinedUp if ac.gs_kt > ROLL_KT => {
+                let other = |r: &String| aligned.as_ref().is_some_and(|x| x != r);
+                if self.st.dep_runway.as_ref().is_some_and(other) {
+                    // Along the right runway, but the wrong way.
+                    self.st.wrong_told = false;
+                    self.st.wrong_runway = aligned;
+                }
+                Some(P::TakeoffRoll)
+            }
+            // Stopped again, still lined up: the pilot may ask once more.
+            P::RejectedTakeoff if on_runway && stopped => {
+                self.st.roll_peak_kt = 0.0;
+                Some(P::LinedUp)
+            }
             P::LinedUp | P::RejectedTakeoff if !on_runway => {
-                self.st.takeoff_cleared = false;
-                self.st.line_up_cleared = false;
+                self.st.grant = None;
+                self.st.wrong_runway = None;
                 self.st.ready = false;
                 self.st.taxi_done = false;
                 Some(P::TaxiOut)
             }
             P::TakeoffRoll if ac.gs_kt < self.st.roll_peak_kt - 15.0 => {
-                self.st.takeoff_cleared = false;
-                self.st.line_up_cleared = false;
+                // What was cleared was used up by the attempt.
+                self.st.grant = None;
                 self.st.ready = false;
                 Some(P::RejectedTakeoff)
             }
@@ -260,6 +317,14 @@ impl Engine {
         };
         if let Some(to) = to {
             self.set_phase(w, to, out);
+            if to == P::TakeoffRoll
+                && !self.cleared_takeoff()
+                && !self.st.unsure
+                && self.station_for(w, Role::Tower).is_some()
+                && let Some(runway) = self.aligned(w)
+            {
+                out.push(Output::Alert(Alert::Incursion { runway }));
+            }
             if to == P::Parked {
                 self.end_session(out);
             }
@@ -368,7 +433,16 @@ impl Engine {
                         self.set_phase(w, Phase::HoldingShort, out);
                     }
                 }
-                TaxiEvent::RunwayExited { runway } => self.st.crossed.retain(|r| *r != runway),
+                TaxiEvent::RunwayExited { runway } => {
+                    self.st.crossed.retain(|r| *r != runway);
+                    let used = |g: &mut Action| {
+                        let strip = self.near(w).and_then(|a| a.end(runway_of(g)?));
+                        strip.is_some_and(|e| e.runway.id == runway)
+                    };
+                    if self.st.grant.clone().as_mut().is_some_and(used) {
+                        self.st.grant = None;
+                    }
+                }
                 TaxiEvent::Incursion { runway }
                 | TaxiEvent::HoldShortCrossed {
                     runway,
@@ -383,6 +457,18 @@ impl Engine {
         }
     }
 
+    /// An emergency ends what was pending and, on the ground, whatever was cleared.
+    pub(crate) fn declare(&mut self, w: &World, level: Emergency, out: &mut Vec<Output>) {
+        self.st.emergency = level;
+        self.drop_pending();
+        if self.st.grounded {
+            self.void_grant(w);
+            self.st.held = true;
+            self.st.ready = false;
+        }
+        out.push(Output::Alert(Alert::Emergency(level)));
+    }
+
     pub(crate) fn watch_squawk(&mut self, w: &World, out: &mut Vec<Output>) {
         let code = w.radios.squawk;
         if code == self.st.squawk_seen {
@@ -391,8 +477,7 @@ impl Engine {
         self.st.squawk_seen = code;
         match code {
             Some(7700) if self.st.emergency == Emergency::None => {
-                self.st.emergency = Emergency::Mayday;
-                out.push(Output::Alert(Alert::Emergency(Emergency::Mayday)));
+                self.declare(w, Emergency::Mayday, out);
                 if let Some(s) = self.st.active.clone() {
                     let action = self.emergency_reply(w, false);
                     self.say(w, &s, action, None, out);

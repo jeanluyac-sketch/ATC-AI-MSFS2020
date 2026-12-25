@@ -194,7 +194,7 @@ impl Engine {
             P::TaxiOut if ground && !st.taxi_done => {
                 due.push(PilotRequest::Taxi { info: info() });
             }
-            P::HoldingShort | P::LinedUp if tower && !st.takeoff_cleared && !st.ready => {
+            P::HoldingShort | P::LinedUp if tower && !self.cleared_takeoff() && !st.ready => {
                 due.push(PilotRequest::ReadyForDeparture {
                     runway: st.dep_runway.clone(),
                 });
@@ -210,7 +210,7 @@ impl Engine {
                 }
                 can.push(PilotRequest::TaxiToParking { parking: None });
             }
-            P::Final | P::Approach | P::Pattern if tower && !st.land_cleared => {
+            P::Final | P::Approach | P::Pattern if tower && !self.cleared_to_land() => {
                 if let Some(runway) = st.arr_runway.clone().filter(|_| st.phase == P::Final) {
                     let call = PilotRequest::Established { runway };
                     if active {

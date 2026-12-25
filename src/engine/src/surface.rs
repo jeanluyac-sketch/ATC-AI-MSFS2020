@@ -1,24 +1,42 @@
 //! Ground and Tower: taxi, crossings, take-off and landing (doc 05 §§6.2, 6.3, 13).
 
-use atc_airport::{Airport, HoldPoint, TaxiError, TaxiOrigin, TaxiRequest, TaxiRoute, TaxiTarget};
-use atc_contracts::atc::{Action, Lang, Phase, Role, Side, Station};
+use atc_airport::{
+    Airport, End, HoldPoint, TaxiError, TaxiOrigin, TaxiRequest, TaxiRoute, TaxiTarget,
+};
+use atc_contracts::atc::{Action, Phase, Role, Side, Station};
 use atc_contracts::geo::{Xy, diff180, distance_nm};
 use atc_contracts::sim::{FlightRules, TrafficTarget};
 
 use crate::World;
 use crate::controllers::Next;
+use crate::permit::{Blocked, DECISION_NM};
 use crate::phase::final_view;
 use crate::state::{Alert, Engine, Output};
 use crate::values::over;
 
 const NM: f64 = 1852.0;
-/// Nobody is cleared onto a runway with an aircraft this close on final.
-const SHORT_FINAL_NM: f64 = 3.0;
-/// Traffic between this and `SHORT_FINAL_NM` plus the time to line up: enter now, take off after.
-const LINE_UP_NM: (f64, f64) = (4.5, 6.0);
+/// Traffic on final here leaves time to enter the runway now and take off after.
+const LINE_UP_NM: std::ops::Range<f64> = 4.5..6.0;
 
 fn dist(a: Xy, b: Xy) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// Distance of the closest traffic on final to `e`.
+pub(crate) fn on_final(w: &World, a: &Airport, e: &End) -> Option<f64> {
+    let (sin, cos) = e.heading_true.to_radians().sin_cos();
+    let to_go = |t: &TrafficTarget| {
+        let p = a.frame.to_local(t.pos);
+        let (x, y) = (p.x - e.threshold.x, p.y - e.threshold.y);
+        let (ahead, aside) = (-(x * sin + y * cos) / NM, (x * cos - y * sin) / NM);
+        let here = !t.on_ground
+            && t.alt_ft < a.elev_ft + 4000.0
+            && diff180(e.heading_true, t.hdg_true).abs() < 30.0
+            && ahead > 0.0
+            && aside.abs() < 0.3 + 0.1 * ahead;
+        here.then_some(ahead)
+    };
+    w.traffic.iter().filter_map(to_go).min_by(f64::total_cmp)
 }
 
 impl Engine {
@@ -34,26 +52,8 @@ impl Engine {
         })
     }
 
-    /// Distance of the closest traffic on final to `end`.
-    fn on_final(&self, w: &World, a: &Airport, end: &str) -> Option<f64> {
-        let e = a.end(end)?.end;
-        let (sin, cos) = e.heading_true.to_radians().sin_cos();
-        let to_go = |t: &TrafficTarget| {
-            let p = a.frame.to_local(t.pos);
-            let (x, y) = (p.x - e.threshold.x, p.y - e.threshold.y);
-            let (ahead, aside) = (-(x * sin + y * cos) / NM, (x * cos - y * sin) / NM);
-            let here = !t.on_ground
-                && t.alt_ft < a.elev_ft + 4000.0
-                && diff180(e.heading_true, t.hdg_true).abs() < 30.0
-                && ahead > 0.0
-                && aside.abs() < 0.3 + 0.1 * ahead;
-            here.then_some(ahead)
-        };
-        w.traffic.iter().filter_map(to_go).min_by(f64::total_cmp)
-    }
-
     /// Traffic that has just taken off and is still low, straight ahead.
-    fn departing_ahead(&self, w: &World, a: &Airport, end: &str) -> bool {
+    pub(crate) fn departing_ahead(&self, w: &World, a: &Airport, end: &str) -> bool {
         let Some(e) = a.end(end) else { return false };
         let (sin, cos) = e.end.heading_true.to_radians().sin_cos();
         w.traffic.iter().any(|t| {
@@ -62,6 +62,7 @@ impl Engine {
             let past = x * sin + y * cos;
             !t.on_ground
                 && t.alt_ft < a.elev_ft + 2000.0
+                && diff180(e.end.heading_true, t.hdg_true).abs() < 30.0
                 && (0.0..e.runway.length_m + 2.0 * NM).contains(&past)
                 && (x * cos - y * sin).abs() < 0.5 * NM
         })
@@ -253,24 +254,29 @@ impl Engine {
     pub(crate) fn departure(&self, w: &World) -> Option<Action> {
         let a = self.near(w)?;
         let runway = self.departure_runway(w, a)?;
-        if self.occupied(w, a, &runway) {
-            return None;
-        }
-        let final_nm = self.on_final(w, a, &runway).unwrap_or(f64::INFINITY);
-        if final_nm < SHORT_FINAL_NM {
-            return None;
-        }
         let lined = self.st.phase == Phase::LinedUp;
-        let ahead = self.departing_ahead(w, a, &runway);
-        let wait = ahead || (!lined && (LINE_UP_NM.0..LINE_UP_NM.1).contains(&final_nm));
-        if wait {
-            return (!lined).then_some(Action::LineUp { runway });
-        }
         let wind = self.wind(w);
+        let line_up = Action::LineUp {
+            runway: runway.clone(),
+        };
+        let line_up = Some(line_up).filter(|a| !lined && self.runway_permit(w, a).is_ok());
+        let takeoff = Action::Takeoff {
+            runway: runway.clone(),
+            wind,
+        };
+        match self.runway_permit(w, &takeoff) {
+            Err(Blocked::Departing) => return line_up,
+            Err(_) => return None,
+            Ok(()) => {}
+        }
+        let coming = a.end(&runway).and_then(|e| on_final(w, a, e.end));
+        if line_up.is_some() && coming.is_some_and(|nm| LINE_UP_NM.contains(&nm)) {
+            return line_up;
+        }
         Some(if self.rules(w) == FlightRules::Vfr {
             Action::VfrTakeoff { runway, wind }
         } else {
-            Action::Takeoff { runway, wind }
+            takeoff
         })
     }
 
@@ -280,26 +286,32 @@ impl Engine {
         let runway = self.landing_runway(w, a)?;
         let to_go = final_view(w, a, &runway).map_or(f64::INFINITY, |v| v.to_go_nm);
         let on_final = self.st.phase == Phase::Final;
-        if self.occupied(w, a, &runway) {
-            if on_final && to_go < 1.0 {
+        let wind = self.wind(w);
+        let action = if self.st.touch_and_go {
+            Action::TouchAndGo {
+                runway: runway.clone(),
+                wind,
+            }
+        } else {
+            Action::Land {
+                runway: runway.clone(),
+                wind,
+            }
+        };
+        let free = self.runway_free(w, a, &action, &runway, self.given(&action));
+        if let Err(why) = free
+            && (on_final || why == Blocked::Occupied)
+        {
+            if on_final && to_go < DECISION_NM {
                 return Some(self.go_around(a, runway));
             }
-            let reason = match self.cfg.profile.lang() {
-                Lang::En => "traffic on the runway",
-                Lang::Pt => "tráfego na pista",
-            };
             return Some(Action::ContinueApproach {
                 runway,
-                reason: Some(reason.into()),
+                reason: why.reason().map(Into::into),
             });
         }
         if on_final {
-            let wind = self.wind(w);
-            return Some(if self.st.touch_and_go {
-                Action::TouchAndGo { runway, wind }
-            } else {
-                Action::Land { runway, wind }
-            });
+            return Some(action);
         }
         if self.rules(w) == FlightRules::Vfr {
             // Left is the standard circuit; the data read so far has neither side nor altitude.
@@ -346,23 +358,21 @@ impl Engine {
         let ground = self.serves(w, s, Role::Ground);
         let tower = self.serves(w, s, Role::Tower);
         let a = self.near(w)?;
+        // After an emergency on the ground the next move is the pilot's.
+        if st.held {
+            return None;
+        }
         match st.phase {
             P::ClearanceDelivered if !ground => self.hand(w, s, Role::Ground),
             P::TaxiOut | P::TaxiIn if ground => {
                 if let Some(id) = &st.crossing {
-                    let blocked = self.occupied(w, a, id)
-                        || a.runways.iter().find(|r| r.id == *id).is_some_and(|r| {
-                            r.ends
-                                .iter()
-                                .filter_map(|e| e.name.as_ref())
-                                .any(|e| self.on_final(w, a, e).is_some_and(|d| d < SHORT_FINAL_NM))
-                        });
-                    let runway = spoken_end(a, id)?;
-                    return if blocked {
-                        None
-                    } else {
-                        say(Action::CrossRunway { runway })
+                    let action = Action::CrossRunway {
+                        runway: spoken_end(a, id)?,
                     };
+                    return self
+                        .runway_permit(w, &action)
+                        .is_ok()
+                        .then_some(Next::Say(action));
                 }
                 if st.resume_taxi {
                     return say(self.taxi(w)?.0);
@@ -391,10 +401,10 @@ impl Engine {
                 None
             }
             P::HoldingShort | P::LinedUp if !tower => self.hand(w, s, Role::Tower),
-            P::HoldingShort | P::LinedUp if st.ready && !st.takeoff_cleared => {
+            P::HoldingShort | P::LinedUp if st.ready && !self.cleared_takeoff() => {
                 match self.departure(w)? {
                     // Already on its way onto the runway.
-                    Action::LineUp { .. } if st.line_up_cleared => None,
+                    action if self.given(&action) => None,
                     action => say(action),
                 }
             }
@@ -417,15 +427,12 @@ impl Engine {
                     .filter(|n| matches!(n, Next::Say(_)))
             }
             P::Final if tower => {
-                let arr = self.arr(w)?;
-                let runway = self.landing_runway(w, arr)?;
                 match self.landing(w)? {
                     // Already said, and nothing changed yet.
                     Action::ContinueApproach { .. } if st.told_continue => None,
-                    Action::ContinueApproach { .. } if st.land_cleared => {
-                        say(self.go_around(arr, runway))
+                    Action::Land { .. } | Action::TouchAndGo { .. } if self.cleared_to_land() => {
+                        None
                     }
-                    Action::Land { .. } | Action::TouchAndGo { .. } if st.land_cleared => None,
                     action => say(action),
                 }
             }

@@ -3,6 +3,7 @@
 mod atis;
 mod controllers;
 mod cues;
+mod permit;
 mod phase;
 mod pm;
 mod radar;

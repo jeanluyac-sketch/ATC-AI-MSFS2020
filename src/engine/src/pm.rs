@@ -280,6 +280,7 @@ fn warning(o: &Output, e: &Engine, w: &World) -> Option<String> {
             SilentReason::Broadcast => "Esta frequência só transmite informação.".into(),
             SilentReason::Unresolved(_) => "Ninguém atende nesta frequência.".into(),
             SilentReason::Disconnected => "Sem conexão com o simulador.".into(),
+            SilentReason::Retuned => "Trocamos de frequência antes da resposta.".into(),
             SilentReason::NoSuchRadio => "Esse rádio não está disponível.".into(),
         },
         Output::Alert(alert) => match alert {

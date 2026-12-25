@@ -382,6 +382,61 @@ pub fn render(action: &Action, ctx: &RenderCtx) -> Rendered {
     p.finish()
 }
 
+/// What a controller says beyond the closed set of actions: the end of a clearance and the
+/// situation instead of an instruction that no longer holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// Before the take-off roll.
+    CancelTakeoff,
+    /// The take-off roll has begun.
+    StopImmediately,
+    /// Not to enter, cross or go on along the runway.
+    Hold,
+    /// Answer to an emergency on the ground.
+    EmergencyOnGround { pan: bool },
+    /// The last instruction no longer matters.
+    Disregard,
+}
+
+/// `reason` is one of those known in both languages; any other is left out.
+pub fn render_notice(notice: Notice, reason: Option<&str>, ctx: &RenderCtx) -> Rendered {
+    let mut p = Phrase::new(ctx);
+    let cs = p.callsign();
+    p.say("{}", &[&cs]);
+    match notice {
+        Notice::CancelTakeoff => p.tr(
+            "hold position, cancel takeoff, I say again, cancel takeoff",
+            "mantenha posição, cancele a decolagem, repito, cancele a decolagem",
+            &[],
+        ),
+        Notice::StopImmediately => p.tr(
+            "stop immediately, I say again, stop immediately",
+            "pare imediatamente, repito, pare imediatamente",
+            &[],
+        ),
+        Notice::Hold => p.tr(
+            "hold position, I say again, hold position",
+            "mantenha posição, repito, mantenha posição",
+            &[],
+        ),
+        Notice::EmergencyOnGround { pan } => {
+            if pan {
+                p.tr("roger pan pan", "ciente pan pan", &[]);
+            } else {
+                p.tr("roger mayday", "ciente mayday", &[]);
+            }
+            p.tr(
+                "hold position, say assistance required",
+                "mantenha posição, informe a assistência necessária",
+                &[],
+            );
+        }
+        Notice::Disregard => p.tr("disregard", "desconsidere", &[]),
+    }
+    say_reason(&mut p, reason);
+    p.finish()
+}
+
 fn content(p: &mut Phrase, action: &Action) {
     let profile = p.ctx.profile;
     let lang = p.lang;
@@ -757,7 +812,17 @@ pub(crate) fn free_text(p: &mut Phrase, text: Option<&str>) {
 }
 
 /// Reasons the engine gives, in both languages. Any other text is left out: its language is unknown.
-const REASONS: &[(&str, &str)] = &[("traffic on the runway", "tráfego na pista")];
+const REASONS: &[(&str, &str)] = &[
+    ("traffic on the runway", "tráfego na pista"),
+    ("traffic on final", "tráfego na final"),
+    ("traffic departing", "tráfego decolando"),
+    (
+        "traffic on the crossing runway",
+        "tráfego na pista transversal",
+    ),
+    ("runway change", "mudança de pista"),
+    ("wrong runway", "pista errada"),
+];
 
 fn say_reason(p: &mut Phrase, reason: Option<&str>) {
     let known = REASONS

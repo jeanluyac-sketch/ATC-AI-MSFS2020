@@ -6,6 +6,7 @@ use atc_contracts::geo::distance_nm;
 use atc_contracts::sim::{FlightRules, RadioState};
 
 use crate::World;
+use crate::permit::runway_of;
 use crate::state::{Alert, Emergency, Engine, Handoff, Output, Pending};
 
 /// What the active controller does next without being asked.
@@ -37,6 +38,9 @@ pub(crate) fn on_surface(phase: Phase) -> bool {
 pub(crate) fn is_radar(role: Role) -> bool {
     matches!(role, Role::Departure | Role::Approach | Role::Center)
 }
+
+/// Accepted instructions a pilot may still be reading back.
+const ACCEPTED: usize = 3;
 
 impl Engine {
     pub(crate) fn rules(&self, w: &World) -> FlightRules {
@@ -231,7 +235,7 @@ impl Engine {
     }
 
     /// Can the pilot hear the active controller?
-    fn hears(&self, w: &World, s: &Station) -> bool {
+    pub(crate) fn hears(&self, w: &World, s: &Station) -> bool {
         let same = |r: &&RadioState| s.freq.abs_diff(r.active) < 12_500;
         w.radios.com.iter().filter(same).any(|r| {
             matches!(self.resolve(w, r), Resolution::Resolved { station, .. } if station.id == s.id)
@@ -359,6 +363,7 @@ impl Engine {
             failures: 0,
             repeats: 0,
             corrected: false,
+            words: None,
             route,
             strip,
         };
@@ -372,6 +377,14 @@ impl Engine {
 
     /// The readback is complete: the instruction takes effect.
     pub(crate) fn acknowledge(&mut self, w: &World, out: &mut Vec<Output>) {
+        let Some(p) = self.st.pending.as_ref() else {
+            return;
+        };
+        let action = p.action.clone();
+        if let Err(why) = self.runway_permit(w, &action) {
+            // Correct, and too late.
+            return self.cancel(w, &action, why, out);
+        }
         if let Some(p) = self.st.pending.take() {
             self.in_force(w, p, out);
         }
@@ -381,6 +394,18 @@ impl Engine {
         self.close_strip(p.strip, true);
         let now = self.time(w);
         out.push(Output::Acknowledged(p.action.clone()));
+        if p.hard {
+            let accepted = &mut self.st.accepted;
+            accepted.push((p.station.id.clone(), p.action.clone()));
+            if accepted.len() > ACCEPTED {
+                accepted.remove(0);
+            }
+        }
+        if matches!(p.action, Action::HoldPosition) {
+            self.void_grant(w);
+        } else if runway_of(&p.action).is_some() {
+            self.st.grant = Some(p.action.clone());
+        }
         let st = &mut self.st;
         match p.action {
             Action::IfrClearance {
@@ -417,16 +442,13 @@ impl Engine {
             }
             Action::LineUp { runway } => {
                 st.monitor.clear_runway(&runway);
-                st.line_up_cleared = true;
             }
             Action::Takeoff { runway, .. } | Action::VfrTakeoff { runway, .. } => {
                 st.monitor.clear_runway(&runway);
-                st.takeoff_cleared = true;
                 st.dep_runway = Some(runway);
             }
             Action::Land { runway, .. } | Action::TouchAndGo { runway, .. } => {
                 st.monitor.clear_runway(&runway);
-                st.land_cleared = true;
                 st.arr_runway = Some(runway);
             }
             Action::GoAround { runway, alt_ft } => {
@@ -474,7 +496,7 @@ impl Engine {
     pub(crate) fn missed_approach(&mut self) {
         let st = &mut self.st;
         st.approach_cleared = false;
-        st.land_cleared = false;
+        st.grant = None;
         st.told_continue = false;
         st.assigned.heading_mag = None;
         st.vector_at = f64::NEG_INFINITY;
@@ -538,15 +560,20 @@ impl Engine {
         }
         let silent = now - self.st.quiet_at;
         if let Some(pending) = &mut self.st.pending {
-            if silent < p.readback_s {
+            // An order to stop is not left unanswered for long.
+            let patience = match pending.words {
+                Some(_) => p.readback_s / 2.0,
+                None => p.readback_s,
+            };
+            if silent < patience {
                 return;
             }
-            if !pending.hard {
+            if !pending.hard && (pending.words.is_none() || pending.repeats > 0) {
                 self.st.pending = None;
             } else if pending.repeats < 2 {
                 pending.repeats += 1;
-                let action = pending.action.clone();
-                self.say(w, &active, action, None, out);
+                let (action, words) = (pending.action.clone(), pending.words.clone());
+                self.say(w, &active, action, words, out);
             } else if silent >= p.lost_s {
                 self.st.lost = true;
                 out.push(Output::Alert(Alert::LostComm));
