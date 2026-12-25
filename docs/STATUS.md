@@ -56,7 +56,7 @@ Uma linha por entregável, feito e commitado antes de ser dado como concluído. 
 | 9 | Programa principal: som, botões de falar, IA, gravação, sessão | concluído | `9de6a90`, `bda90e2` |
 | 10 | Voo completo por voz sintética | concluído em inglês internacional e português (um voo cada); repetir FAA na rodada final | `00d03c1`, `1a535ac`, `bc8fe7a` |
 | 11 | Documentação e empacotamento | concluído | ver `git log -- README.md docs tools` |
-| 12 | Medir memória e processador com o app completo; preencher o README | **a fazer** | — |
+| 12 | Medir memória e processador com o app completo; preencher o README | medido em `1b39fcd` (app até 14 MB, voz até 324 MB falando, zero depois de 90 s calada); falta pôr no README | — |
 | 13 | Rodada final: testes, clippy, fmt, release e pacote sobre o mesmo commit | **em andamento**: 472 testes passam, 18 de 18 voos por texto; achou cotejamento errado aceito, laço sem saída no `icao --seed 2` e clippy vermelho (`2de1394`). Em correção; repetir depois | `2de1394` |
 | 14 | Publicar a branch e abrir o Pull Request | **a fazer** | — |
 | 15 | Roteiro no MSFS 2020 real | **a fazer**; a executora tem o simulador, mas ainda não consegue testar dentro do jogo. Não esperar por isto | — |
