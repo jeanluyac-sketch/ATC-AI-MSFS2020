@@ -178,7 +178,10 @@ pub(crate) fn is_question(text: &str, t: &[Token], lang: Lang) -> bool {
                         | "poderia"
                         | "pode"
                         | "verifique"
-                ) || head(i) && raw(i) == "e" && matches!(raw(i + 1), "a" | "o")
+                ) || head(i)
+                    && raw(i) == "e"
+                    && !matches!(t[i].kind, Kind::Letter(_))
+                    && matches!(raw(i + 1), "a" | "o")
             });
             // The hesitation "é" is written alone or with a comma; "é a pista 27" asks.
             let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();

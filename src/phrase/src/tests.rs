@@ -255,7 +255,7 @@ fn actions() -> Vec<Action> {
         },
         A::HoldPosition,
         A::TaxiCorrection {
-            vias: vec!["C".into()],
+            vias: vec!["B".into(), "E".into(), "A".into()],
             hold_short: Some("31".into()),
             parking: None,
         },
