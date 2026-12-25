@@ -1,5 +1,8 @@
 //! Closed vocabulary. Every variant maps to one language-neutral concept, so the grammar is written once.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use atc_contracts::atc::Lang;
 
 pub const PHONETIC_EN: [&str; 26] = [
@@ -35,6 +38,7 @@ const PHONETIC_VARIANTS: &[(&str, char)] = &[
     ("ianque", 'y'),
     ("yankey", 'y'),
     ("zulo", 'z'),
+    ("brabo", 'b'),
 ];
 
 pub fn phonetic(c: char, lang: Lang) -> &'static str {
@@ -60,9 +64,10 @@ pub fn letter_of(raw: &str) -> Option<char> {
 
 /// "" marks filler words, "greet" courtesy; both are free in a validated text.
 const VOCAB_EN: &[(&str, &str)] = &[
+    ("skip", "or its code number im well were weve"),
     (
         "",
-        "the a an of to too for and on at in is it use your you i we our please is are with as filed then this that be from flight back airport point sir o",
+        "the a an of to too for and on at in is it use your you i we our please are with as filed then this that be from flight back airport point sir o",
     ),
     (
         "greet",
@@ -80,7 +85,7 @@ const VOCAB_EN: &[(&str, &str)] = &[
     ("wait", "wait"),
     ("push", "push pushback pushing"),
     ("approved", "approved"),
-    ("taxi", "taxi taxiing"),
+    ("taxi", "taxes taxy taxi taxiing"),
     ("via", "via taxiway"),
     ("hold", "hold holding"),
     ("short", "short"),
@@ -126,7 +131,10 @@ const VOCAB_EN: &[(&str, &str)] = &[
     ("minimum", "minimum"),
     ("fuel", "fuel"),
     ("unable", "unable"),
-    ("negative", "negative no not cannot cant dont never"),
+    (
+        "negative",
+        "nope nah wont didnt doesnt isnt wasnt arent havent hasnt shouldnt couldnt wouldnt wrong incorrect disregard ignore refuse neither nor negative no not cannot cant dont never",
+    ),
     ("affirm", "affirm affirmative yes"),
     ("ack", "roger wilco copy copied"),
     ("standby", "standby"),
@@ -156,9 +164,11 @@ const VOCAB_EN: &[(&str, &str)] = &[
 ];
 
 const VOCAB_PT: &[(&str, &str)] = &[
+    ("skip", "ou numero"),
+    ("howread", "howread"),
     (
         "",
-        "o a os as um de do da dos das em no na ao e para pra ate por favor com que se sua seu esta estamos uso aeroporto senhor voo",
+        "o a os as um de do da dos das em no na ao e para pra ate por favor com que se sua seu esta estamos uso pela pelo aeroporto senhor voo",
     ),
     (
         "greet",
@@ -210,7 +220,7 @@ const VOCAB_PT: &[(&str, &str)] = &[
     ("passing", "passando livrando cruzamento"),
     (
         "request",
-        "solicito solicita solicitamos solicitar peco pedimos requer requisita gostaria quero queremos",
+        "pede pedindo pedir pediria solicito solicita solicitamos solicitar peco pedimos requer requisita gostaria quero queremos",
     ),
     ("ready", "pronto pronta prontos"),
     (
@@ -240,14 +250,20 @@ const VOCAB_PT: &[(&str, &str)] = &[
         "unable",
         "impossibilitado impossibilitada impossivel incapaz unable",
     ),
-    ("negative", "negativo nao nunca"),
+    (
+        "negative",
+        "errado errada incorreto incorreta desconsidere desconsiderar ignore jamais nem negado negativo nao nunca",
+    ),
     ("affirm", "afirmativo afirmo positivo sim"),
     (
         "ack",
         "ciente entendido recebido copiado copiamos roger wilco",
     ),
     ("standby", "aguarde aguardando standby"),
-    ("correction", "correcao corrigindo"),
+    (
+        "correction",
+        "corrija retificando retifico digo retificacao correcao corrigindo",
+    ),
     ("parking", "patio estacionamento box portao vaga"),
     ("progressive", "progressivo"),
     ("info", "informacao atis"),
@@ -274,6 +290,16 @@ const VOCAB_PT: &[(&str, &str)] = &[
 
 /// Two words the recogniser may split; joined before anything else.
 pub const PAIRS: &[(&str, &str, &str)] = &[
+    ("i", "mean", "correction"),
+    ("my", "mistake", "correction"),
+    ("make", "that", "correction"),
+    ("or", "rather", "correction"),
+    ("ou", "melhor", "correcao"),
+    ("quer", "dizer", "correcao"),
+    ("com", "voce", "contigo"),
+    ("me", "escuta", "howread"),
+    ("me", "recebe", "howread"),
+    ("me", "copia", "howread"),
     ("take", "off", "takeoff"),
     ("line", "up", "lineup"),
     ("lining", "up", "lineup"),
@@ -302,14 +328,33 @@ pub fn vocab(lang: Lang) -> &'static [(&'static str, &'static str)] {
 }
 
 pub fn concept(raw: &str, lang: Lang) -> Option<&'static str> {
-    vocab(lang)
-        .iter()
-        .find(|(_, words)| words.split(' ').any(|w| w == raw))
-        .map(|(c, _)| *c)
+    type Index = HashMap<&'static str, &'static str>;
+    static EN: LazyLock<Index> = LazyLock::new(|| index(VOCAB_EN));
+    static PT: LazyLock<Index> = LazyLock::new(|| index(VOCAB_PT));
+    fn index(table: &'static [(&'static str, &'static str)]) -> Index {
+        let mut out = Index::new();
+        for (concept, words) in table {
+            for word in words.split(' ') {
+                out.entry(word).or_insert(concept);
+            }
+        }
+        out
+    }
+    let index = match lang {
+        Lang::En => &EN,
+        Lang::Pt => &PT,
+    };
+    index.get(raw).copied()
 }
+
+/// Longer than any vocabulary word: not worth comparing.
+const MAX_WORD: usize = 24;
 
 /// Spelling tolerance, only towards vocabulary words; a tie between concepts is no match.
 pub fn fuzzy_concept(raw: &str, lang: Lang) -> Option<&'static str> {
+    if raw.len() > MAX_WORD {
+        return None;
+    }
     let max = tolerance(raw)?;
     let mut best: Option<(usize, &'static str)> = None;
     let mut tie = false;

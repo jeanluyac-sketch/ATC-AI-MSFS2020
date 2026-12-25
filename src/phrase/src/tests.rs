@@ -855,13 +855,21 @@ fn callsign_forms() {
         of("tower three alpha bravo ready", reg),
         CallsignMatch::Suffix
     );
-    assert_eq!(of("roger november alpha bravo", reg), CallsignMatch::Suffix);
+    assert_eq!(
+        of("roger november three alpha bravo", reg),
+        CallsignMatch::Suffix
+    );
+    assert_eq!(of("roger november alpha bravo", reg), CallsignMatch::None);
+    assert_eq!(
+        of("one two three alpha bravo ready", reg),
+        CallsignMatch::Suffix
+    );
     assert_eq!(of("request taxi", reg), CallsignMatch::None);
     assert_eq!(
         of("november one two four alpha bravo request taxi", reg),
         CallsignMatch::Other("N124AB".into())
     );
-    assert_eq!(of("speed bird 452 ready", airline), CallsignMatch::None);
+    assert_eq!(of("speed bird 452 ready", airline), CallsignMatch::Full);
     assert_eq!(
         of("speedbird four fifty two ready", airline),
         CallsignMatch::Full
@@ -1075,5 +1083,247 @@ fn garbage_does_not_panic() {
             assert!((0.0..=1.0).contains(&p.confidence));
             parse_intercom(text, lang);
         }
+    }
+}
+
+/// Every valid way of saying the call sign: complete or the last three, with or without prefix.
+fn spoken_forms(cs: &Callsign, lang: Lang) -> Vec<String> {
+    let spell = |t: &str| {
+        t.chars()
+            .map(|c| match c.to_digit(10) {
+                Some(_) => crate::numbers::digits(&c.to_string(), lang),
+                None => crate::words::phonetic(c, lang).to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let forms: &[&str] = match cs.written.as_str() {
+        "N123AB" => &["N123AB", "123AB", "3AB", "N3AB"],
+        "PT-ABC" => &["PT-ABC", "PTABC", "ABC"],
+        "9H-XYZ" => &["9H-XYZ", "XYZ"],
+        _ => {
+            return vec![
+                "Speedbird 452".into(),
+                format!("speedbird {}", spell("452")),
+            ];
+        }
+    };
+    forms
+        .iter()
+        .flat_map(|f| [f.to_string(), f.to_lowercase(), spell(&f.replace('-', ""))])
+        .collect()
+}
+
+#[test]
+fn honest_readbacks_with_courtesy_are_complete() {
+    let mut st = station();
+    let (mut total, mut bad) = (0, Vec::new());
+    for (i, cs) in callsigns().iter().enumerate() {
+        for profile in PROFILES {
+            let lang = profile.lang();
+            st.name = [
+                "Boreal Approach",
+                "Boreal Tower",
+                "Lima Center",
+                "Boreal Departure",
+            ][i]
+                .into();
+            let c = ctx(cs, &st, profile, 0);
+            let mut known = pctx(cs);
+            known.stations = vec![st.name.clone()];
+            let here = station_name(&st, profile);
+            let tails: [&str; 4] = match lang {
+                Lang::En => ["", ", thanks", ", good day", " uh"],
+                Lang::Pt => ["", ", obrigado", ", bom voo", " é"],
+            };
+            let hesitation = if lang == Lang::En { "uh " } else { "é, " };
+            for (k, a) in actions().into_iter().enumerate() {
+                let r = pilot_readback(&a, &c);
+                let want = a.readback();
+                if want.is_empty() {
+                    continue;
+                }
+                for text in [&r.spoken, &r.written] {
+                    let body = text.rsplit_once(", ").unwrap().0;
+                    for (n, form) in spoken_forms(cs, lang)
+                        .iter()
+                        .enumerate()
+                        .skip(k % 3)
+                        .step_by(3)
+                    {
+                        let tail = tails[n % 4];
+                        for said in [
+                            format!("{body}, {form}{tail}"),
+                            format!("{here}, {hesitation}{body}, {form}{tail}"),
+                            format!("{here}, {form}, {body}{tail}"),
+                            format!("{form} {body}{tail}").replace(',', ""),
+                            format!("{body} {form}{tail}").replace(',', ""),
+                        ] {
+                            // Without its comma "5000" cannot be told from "5,000".
+                            total += 1;
+                            let heard = parse(&said, lang, &known);
+                            let got = check_readback(&want, &heard);
+                            let own = matches!(
+                                heard.callsign,
+                                CallsignMatch::Full | CallsignMatch::Suffix
+                            );
+                            if got != Readback::Complete || !own {
+                                bad.push(format!(
+                                    "{said}\n   {got:?} {:?} {:?}",
+                                    heard.callsign, heard.items
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{} of {total}", total - bad.len());
+    let sample: Vec<_> = bad.iter().step_by(bad.len() / 25 + 1).cloned().collect();
+    assert!(
+        bad.is_empty(),
+        "{} of {total}\n{}",
+        bad.len(),
+        sample.join("\n")
+    );
+}
+
+#[test]
+fn somebody_elses_call_sign_is_other() {
+    for own in ["PT-ABC", "ZZ-DMO", "N123AB"] {
+        let cs = Callsign {
+            written: own.into(),
+            airline: None,
+        };
+        for lang in [Lang::En, Lang::Pt] {
+            for (written, name) in [
+                ("ZZ-ABC", "ZZABC"),
+                ("PT-XYZ", "PTXYZ"),
+                ("ZZABC", "ZZABC"),
+                ("PTXYZ", "PTXYZ"),
+                ("N456CD", "N456CD"),
+            ] {
+                let body = if lang == Lang::En {
+                    "runway 27, cleared to land"
+                } else {
+                    "pista 27, autorizado pouso"
+                };
+                for w in [written.to_string(), written.to_lowercase()] {
+                    for text in [
+                        format!("{w}, {body}"),
+                        format!("{body}, {w}"),
+                        format!("{body} {w}"),
+                    ] {
+                        let p = parse(&text, lang, &pctx(&cs));
+                        assert_eq!(
+                            p.callsign,
+                            CallsignMatch::Other(name.into()),
+                            "{own}: {text}"
+                        );
+                        let want = [
+                            Item::Runway("27".into()),
+                            Item::Clearance(ClearanceVerb::Land),
+                        ];
+                        assert_ne!(check_readback(&want, &p), Readback::Complete, "{text}");
+                    }
+                }
+            }
+        }
+    }
+    for text in [
+        "direct BORAL",
+        "go-around",
+        "hello tower",
+        "push-back approved",
+        "x-ray",
+    ] {
+        let p = parse(text, Lang::En, &pctx(&registration()));
+        assert_eq!(p.callsign, CallsignMatch::None, "{text}");
+    }
+}
+
+#[test]
+fn station_names_follow_the_profile() {
+    let mut st = station();
+    for (role, name, en, pt) in [
+        (
+            Role::Clearance,
+            "Aurora Clearance",
+            "Aurora Clearance",
+            "Tráfego Aurora",
+        ),
+        (
+            Role::Ground,
+            "Aurora Ground",
+            "Aurora Ground",
+            "Solo Aurora",
+        ),
+        (Role::Tower, "AURORA TOWER", "AURORA TOWER", "Torre AURORA"),
+        (
+            Role::Departure,
+            "Aurora Departure",
+            "Aurora Departure",
+            "Controle Aurora",
+        ),
+        (
+            Role::Approach,
+            "Aurora Approach",
+            "Aurora Approach",
+            "Controle Aurora",
+        ),
+        (
+            Role::Center,
+            "Aurora Center",
+            "Aurora Center",
+            "Centro Aurora",
+        ),
+        (
+            Role::Atis,
+            "Aurora ATIS",
+            "Aurora ATIS",
+            "Informação Aurora",
+        ),
+        (Role::Fss, "Aurora Radio", "Aurora Radio", "Rádio Aurora"),
+        (Role::Tower, "Torre Aurora", "Aurora Tower", "Torre Aurora"),
+        (Role::Tower, "Aurora Torre", "Aurora Tower", "Torre Aurora"),
+        (Role::Center, "Aurora", "Aurora", "Aurora"),
+        (
+            Role::Unicom,
+            "Aurora Traffic",
+            "Aurora Traffic",
+            "Aurora Traffic",
+        ),
+    ] {
+        st.role = role;
+        st.name = name.into();
+        assert_eq!(station_name(&st, Profile::IcaoEn), en);
+        assert_eq!(station_name(&st, Profile::DeceaPt), pt);
+    }
+    let cs = registration();
+    st.name = "Aurora Tower".into();
+    st.role = Role::Tower;
+    let c = ctx(&cs, &st, Profile::DeceaPt, 1);
+    let say = render(
+        &Action::Handoff {
+            name: "Aurora Departure".into(),
+            role: Role::Departure,
+            freq: 119_100_000,
+        },
+        &c,
+    );
+    assert!(
+        say.written
+            .starts_with("N123AB, Torre Aurora, olá, chame Controle Aurora em 119.1"),
+        "{}",
+        say.written
+    );
+    let known = c.parse_ctx();
+    for name in ["Aurora Tower", "Torre Aurora"] {
+        let p = parse(&format!("{name}, N123AB, solicita táxi"), Lang::Pt, &known);
+        assert_eq!(
+            (p.intent, p.callsign),
+            (Intent::RequestTaxi, CallsignMatch::Full)
+        );
     }
 }

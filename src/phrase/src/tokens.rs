@@ -1,10 +1,12 @@
 //! Recogniser text → tokens: words by concept, letters, whole numbers, own call sign taken out.
 
-use atc_contracts::atc::{Callsign, Lang};
+use atc_contracts::atc::{Callsign, Item, Lang};
 
 use crate::numbers::{Elem, Number, evaluate, number_like, number_word};
 use crate::parse::{CallsignMatch, ParseCtx};
-use crate::words::{PAIRS, concept, fold, fuzzy_concept, letter_of, similar};
+use crate::scan::{Scan, scan};
+use crate::station::name_for;
+use crate::words::{PAIRS, concept, fold, fuzzy_concept, letter_of};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -23,7 +25,9 @@ pub struct Token {
     pub raw: String,
     pub kind: Kind,
     /// Punctuation came before it.
-    brk: bool,
+    pub brk: bool,
+    /// Written together with the token before it, hyphens included.
+    glued: bool,
 }
 
 impl Token {
@@ -34,6 +38,7 @@ impl Token {
 
 pub struct Lexed {
     pub tokens: Vec<Token>,
+    pub scan: Scan,
     pub callsign: CallsignMatch,
     /// Token index where the call sign started.
     pub callsign_at: Option<usize>,
@@ -49,25 +54,39 @@ pub fn lex(text: &str, lang: Lang, ctx: &ParseCtx, tolerant: bool) -> Lexed {
         .flat_map(|n| split(n))
         .map(|t| t.raw)
         .collect();
-    let mut tokens = join_pairs(split(text));
+    let mut tokens = split(text);
+    if tolerant {
+        tokens.retain(|t| !hesitation(&t.raw, lang));
+        tokens = misheard(tokens, lang);
+    }
+    let mut tokens = join_pairs(tokens);
     for t in &mut tokens {
         classify(t, lang, &names, tolerant);
     }
-    let (callsign, range) = match &ctx.callsign {
-        Some(cs) => find_callsign(&tokens, cs, lang),
-        None => (CallsignMatch::None, None),
-    };
+    let station_at = hide_known_stations(&mut tokens, ctx);
+    let reading = choose_reading(&tokens, ctx, lang, tolerant);
+    let after_station = reading.after_station
+        || station_at.is_some_and(|s| reading.callsign_at.is_none_or(|c| s < c));
+    Lexed {
+        after_station,
+        ..reading
+    }
+}
+
+/// One way of telling the call sign from the numbers around it.
+fn read(
+    mut tokens: Vec<Token>,
+    said: &[(usize, usize)],
+    ctx: &ParseCtx,
+    lang: Lang,
+    tolerant: bool,
+) -> Lexed {
     let mut after_station = false;
-    if let Some((from, to)) = range {
-        after_station = hide_station(&mut tokens[..from]);
-        if !matches!(callsign, CallsignMatch::Other(_)) {
-            for t in &mut tokens[from..to] {
-                t.kind = Kind::Gap;
-            }
-        }
-    } else if let Some(n) = station_prefix(&tokens, ctx) {
-        after_station = true;
-        for t in &mut tokens[..n] {
+    if let Some((from, _)) = said.first() {
+        after_station = hide_station(&mut tokens[..*from]);
+    }
+    for (from, to) in said {
+        for t in &mut tokens[*from..*to] {
             t.kind = Kind::Gap;
         }
     }
@@ -85,27 +104,148 @@ pub fn lex(text: &str, lang: Lang, ctx: &ParseCtx, tolerant: bool) -> Lexed {
             };
         }
     }
-    // An unknown word between two numbers may be a lost digit.
-    for i in 2..tokens.len() {
-        if matches!(tokens[i].kind, Kind::Num(_))
-            && tokens[i - 1].kind == Kind::Unknown
-            && let Kind::Num(n) = &mut tokens[i - 2].kind
-            && !n.quantity
-        {
-            n.int.insert(0, '?');
-        }
+    if tolerant {
+        spoil_broken_numbers(&mut tokens);
     }
     Lexed {
+        scan: scan(&tokens, ctx),
         tokens,
-        callsign,
-        callsign_at: range.map(|r| r.0),
+        callsign: CallsignMatch::None,
+        callsign_at: said.first().map(|r| r.0),
         after_station,
     }
+}
+
+/// A number with a stranger inside ("four mê five", "124 decimal") lost a digit: no part counts.
+fn spoil_broken_numbers(tokens: &mut [Token]) {
+    let point = |t: &Token| matches!(t.raw.as_str(), "decimal" | "point" | "ponto" | "virgula");
+    for i in 0..tokens.len() {
+        if !matches!(&tokens[i].kind, Kind::Num(n) if !n.quantity) {
+            continue;
+        }
+        let strangers = tokens[i + 1..]
+            .iter()
+            .take_while(|t| t.kind == Kind::Unknown || point(t))
+            .count();
+        let end = i + 1 + strangers;
+        let more = matches!(tokens.get(end).map(|t| &t.kind),
+            Some(Kind::Num(n)) if n.frac.is_none() && !n.quantity && n.int.len() <= 3);
+        // "27, AUR1A departure": the digit belongs to a name.
+        let name = matches!(tokens.get(end + 1).map(|t| &t.kind), Some(Kind::Letter(_)));
+        let broken = strangers > 0 && strangers <= 3 && more && !name;
+        if broken || strangers > 0 && point(&tokens[i + 1]) {
+            for j in [i, end] {
+                if let Some(Kind::Num(n)) = tokens.get_mut(j).map(|t| &mut t.kind)
+                    && (j == i || more)
+                {
+                    n.int.insert(0, '?');
+                }
+            }
+        }
+    }
+}
+
+fn hesitation(raw: &str, lang: Lang) -> bool {
+    match lang {
+        Lang::En => matches!(
+            raw,
+            "uh" | "um" | "uhm" | "er" | "erm" | "ah" | "eh" | "hmm" | "mm"
+        ),
+        Lang::Pt => matches!(raw, "uh" | "eh" | "ah" | "ahn" | "ha" | "hm" | "hmm" | "é"),
+    }
+}
+
+/// Mistakes the recognisers really make, undone only next to a number or a value word.
+fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
+    let digit = |t: Option<&Token>| {
+        t.is_some_and(|t| {
+            matches!(t.kind, Kind::Piece(_))
+                || matches!(t.raw.as_str(), "decimal" | "point" | "ponto" | "umo")
+                || matches!(
+                    number_word(&t.raw, lang),
+                    Some(Elem::Digit(_) | Elem::Tens(_) | Elem::Teen(_))
+                )
+        })
+    };
+    let value_word = |t: Option<&Token>| {
+        t.and_then(|t| concept(&t.raw, lang)).is_some_and(|c| {
+            matches!(
+                c,
+                "runway" | "heading" | "squawk" | "level" | "qnh" | "speed" | "freq"
+            )
+        })
+    };
+    let mut out: Vec<Token> = Vec::with_capacity(tokens.len() + 1);
+    let mut i = 0;
+    while i < tokens.len() {
+        let mut t = tokens[i].clone();
+        let next = tokens.get(i + 1);
+        let mut skip = 1;
+        let mut rename = |to: &str| {
+            t.raw = to.into();
+            t.kind = Kind::Unknown;
+        };
+        match (lang, tokens[i].raw.as_str()) {
+            (Lang::En, "clear")
+                if next.is_some_and(|t| matches!(t.raw.as_str(), "to" | "for"))
+                    && tokens
+                        .get(i + 2)
+                        .is_some_and(|t| matches!(t.raw.as_str(), "land" | "takeoff" | "take")) =>
+            {
+                rename("cleared");
+            }
+            (Lang::Pt, "tacivia" | "tacivi" | "taxivia") => {
+                rename("taxi");
+                out.push(t.clone());
+                t.raw = "via".into();
+            }
+            (Lang::Pt, "sione") if digit(next) => rename("acione"),
+            (Lang::Pt, "vista") if digit(next) => rename("pista"),
+            (Lang::Pt, "umo") if digit(next) || digit(out.last()) || value_word(out.last()) => {
+                rename("um");
+            }
+            (Lang::Pt, "o" | "ou")
+                if next.is_some_and(|t| matches!(t.raw.as_str(), "no" | "uno"))
+                    && (digit(out.last()) || value_word(out.last())) =>
+            {
+                rename("um");
+                skip = 2;
+            }
+            (Lang::En, "write" | "rights" | "wright" | "rite") if digit(out.last()) => {
+                rename("right");
+            }
+            (Lang::En, "or")
+                if digit(out.last())
+                    && next.is_some_and(|t| {
+                        matches!(
+                            t.raw.as_str(),
+                            "left" | "right" | "lefts" | "rights" | "write"
+                        )
+                    }) =>
+            {
+                // "zero nine or left" is "zero niner left"; so is "zero or left".
+                let nine = out
+                    .last()
+                    .is_some_and(|t| t.raw.ends_with('9') || t.raw.starts_with("nine"));
+                if nine {
+                    i += 1;
+                    continue;
+                }
+                rename("niner");
+            }
+            _ => {}
+        }
+        out.push(t);
+        i += skip;
+    }
+    out
 }
 
 fn split(text: &str) -> Vec<Token> {
     let chars: Vec<char> = text.chars().filter(|c| !matches!(c, '\'' | '’')).collect();
     let mut out: Vec<Token> = Vec::new();
+    // In a text all in capitals a capital "A" says nothing.
+    let mixed_case = chars.iter().any(|c| c.is_lowercase());
     let mut brk = false;
     let mut i = 0;
     let digits_at = |mut i: usize| {
@@ -115,9 +255,15 @@ fn split(text: &str) -> Vec<Token> {
         }
         i - from
     };
+    let joined_at = |i: usize| match i.checked_sub(1).map(|p| chars[p]) {
+        Some('-') => i >= 2 && chars[i - 2].is_alphanumeric(),
+        Some(c) => c.is_alphanumeric(),
+        None => false,
+    };
     while i < chars.len() {
         let c = chars[i];
         if c.is_ascii_digit() {
+            let from_digit = i;
             let glued = i > 0 && chars[i - 1].is_alphabetic();
             let n = digits_at(i);
             let mut int: String = chars[i..i + n].iter().collect();
@@ -143,6 +289,7 @@ fn split(text: &str) -> Vec<Token> {
                 raw,
                 kind: Kind::Piece(Elem::Lit { int, frac, grouped }),
                 brk: brk && !glued,
+                glued: joined_at(from_digit),
             });
             brk = false;
         } else if c.is_alphabetic() {
@@ -151,15 +298,20 @@ fn split(text: &str) -> Vec<Token> {
                 i += 1;
             }
             let word: String = chars[from..i].iter().collect();
-            let raw = fold(&word);
+            // The hesitation "é", not the conjunction "e".
+            let raw = match word.as_str() {
+                "é" | "É" => "eh".into(),
+                _ => fold(&word),
+            };
             let mixed = (from > 0 && chars[from - 1].is_ascii_digit())
                 || chars.get(i).is_some_and(char::is_ascii_digit);
             let unit = matches!(raw.as_str(), "fl" | "ft" | "kt" | "nm");
             if mixed && raw.chars().count() <= 2 && !unit {
-                for l in raw.chars() {
+                for (k, l) in raw.chars().enumerate() {
                     out.push(Token {
                         raw: l.to_string(),
                         kind: letter(l),
+                        glued: k > 0 || joined_at(from),
                         brk,
                     });
                     brk = false;
@@ -167,12 +319,19 @@ fn split(text: &str) -> Vec<Token> {
             } else {
                 let mut cs = raw.chars();
                 let kind = match (cs.next(), cs.next()) {
-                    (Some(l), None) if word != raw || !matches!(l, 'a' | 'e' | 'i' | 'o') => {
+                    (Some(l), None)
+                        if word != raw && mixed_case || !matches!(l, 'a' | 'e' | 'i' | 'o') =>
+                    {
                         letter(l)
                     }
                     _ => Kind::Unknown,
                 };
-                out.push(Token { raw, kind, brk });
+                out.push(Token {
+                    raw,
+                    kind,
+                    brk,
+                    glued: joined_at(from),
+                });
                 brk = false;
             }
         } else {
@@ -203,6 +362,18 @@ fn join_pairs(tokens: Vec<Token>) -> Vec<Token> {
             continue;
         }
         out.push(t);
+        // "v f r"
+        if let [.., a, b, c] = out.as_slice()
+            && [a, b, c].iter().all(|t| t.raw.len() == 1)
+        {
+            let joined = format!("{}{}{}", a.raw, b.raw, c.raw);
+            if matches!(joined.as_str(), "ifr" | "vfr" | "ils" | "qnh") {
+                out.truncate(out.len() - 2);
+                let last = out.len() - 1;
+                out[last].raw = joined;
+                out[last].kind = Kind::Unknown;
+            }
+        }
     }
     out
 }
@@ -240,6 +411,7 @@ fn homophone(raw: &str) -> Option<u8> {
 /// Characters a token adds to a call sign.
 fn callsign_chars(tokens: &[Token], i: usize, lang: Lang) -> String {
     match &tokens[i].kind {
+        Kind::Gap => "\0".into(),
         Kind::Piece(Elem::Digit(d)) => d.to_string(),
         Kind::Piece(Elem::Teen(n)) => n.to_string(),
         Kind::Piece(Elem::Tens(n)) => match tokens.get(i + 1).map(|t| &t.kind) {
@@ -247,6 +419,8 @@ fn callsign_chars(tokens: &[Token], i: usize, lang: Lang) -> String {
             _ => format!("{n}0"),
         },
         Kind::Letter(c) => c.to_string(),
+        // "gol no quatro cinco meia"
+        _ if lang == Lang::Pt && matches!(tokens[i].raw.as_str(), "no" | "umo") => "1".into(),
         _ => match homophone(&tokens[i].raw).filter(|_| lang == Lang::En) {
             Some(d) => d.to_string(),
             None => tokens[i].raw.clone(),
@@ -254,108 +428,330 @@ fn callsign_chars(tokens: &[Token], i: usize, lang: Lang) -> String {
     }
 }
 
-type Range = Option<(usize, usize)>;
+/// End of `target` when the units from `from` spell exactly it.
+fn spelled(units: &[String], from: usize, target: &str) -> Option<usize> {
+    let mut left = target;
+    for (i, u) in units.iter().enumerate().skip(from) {
+        left = left.strip_prefix(u.as_str())?;
+        if left.is_empty() {
+            return Some(i + 1);
+        }
+    }
+    None
+}
 
-fn find_callsign(tokens: &[Token], cs: &Callsign, lang: Lang) -> (CallsignMatch, Range) {
+struct Said {
+    from: usize,
+    to: usize,
+    full: bool,
+}
+
+fn alphanumeric(text: &str) -> String {
+    fold(text)
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect()
+}
+
+/// The registration's country prefix; without a hyphen it can only be guessed.
+fn prefixes(written: &str) -> Vec<usize> {
+    let bare = alphanumeric(written);
+    if let Some((prefix, _)) = written.split_once('-') {
+        return vec![alphanumeric(prefix).len()];
+    }
+    match bare.find(|c: char| c.is_ascii_digit()) {
+        Some(n @ 1..=2) => vec![n],
+        Some(_) => vec![],
+        None => vec![1, 2],
+    }
+}
+
+/// Every place where a valid form is said: complete or the last three, each with or without prefix.
+fn own_callsign(units: &[String], cs: &Callsign) -> Vec<Said> {
+    let full = alphanumeric(&cs.written);
+    let mut forms = vec![(full.clone(), true)];
+    if cs.airline.is_none() && full.len() > 4 {
+        let tail = &full[full.len() - 3..];
+        forms.push((tail.into(), false));
+        for n in prefixes(&cs.written) {
+            forms.push((full[n..].into(), false));
+            forms.push((format!("{}{tail}", &full[..n]), false));
+        }
+    }
+    // Without a letter it could be any number.
+    forms.retain(|(f, _)| f.len() >= 3 && f.bytes().any(|b| b.is_ascii_alphabetic()));
+    let mut out: Vec<Said> = Vec::new();
+    for from in 0..units.len() {
+        for (form, full) in &forms {
+            if let Some(to) = spelled(units, from, form)
+                && !out.iter().any(|s| (s.from, s.to) == (from, to))
+            {
+                out.push(Said {
+                    from,
+                    to,
+                    full: *full,
+                });
+            }
+        }
+        if let Some((name, number)) = &cs.airline
+            && let Some(after) = spelled(units, from, &alphanumeric(name))
+            && let Some(to) = spelled(units, after, &alphanumeric(number))
+        {
+            out.push(Said {
+                from,
+                to,
+                full: true,
+            });
+        }
+    }
+    out
+}
+
+/// "runway two two three alpha bravo": the split where everything makes sense wins; when two do
+/// and the values differ, nothing is certain.
+fn choose_reading(tokens: &[Token], ctx: &ParseCtx, lang: Lang, tolerant: bool) -> Lexed {
     let units: Vec<String> = (0..tokens.len())
         .map(|i| callsign_chars(tokens, i, lang))
         .collect();
-    let spelled = |from: usize, target: &str| -> Option<usize> {
-        let mut got = String::new();
-        for (i, u) in units.iter().enumerate().skip(from) {
-            got.push_str(u);
-            if got == target {
-                return Some(i + 1);
-            }
-            if !target.starts_with(&got) {
-                return None;
-            }
-        }
-        None
-    };
-    if let Some((telephony, number)) = &cs.airline {
-        let words: Vec<String> = split(telephony).into_iter().map(|t| t.raw).collect();
-        for from in 0..tokens.len() {
-            let after = from + words.len();
-            if words.is_empty()
-                || after >= tokens.len()
-                || !words
+    let said = ctx
+        .callsign
+        .as_ref()
+        .map_or(vec![], |cs| own_callsign(&units, cs));
+    // The end of "ZZ-ABC" or of "zulu zulu alfa bravo charlie" is not PT-ABC.
+    let said: Vec<Said> = said
+        .into_iter()
+        .filter(|s| {
+            let prefixed = (1..=2).contains(&s.from)
+                && tokens[..s.from]
                     .iter()
-                    .zip(&tokens[from..])
-                    .all(|(w, t)| similar(&t.raw, w))
-            {
+                    .all(|t| matches!(t.kind, Kind::Letter(_)));
+            !tokens[s.from].glued && !prefixed
+        })
+        .collect();
+    // Forms that end at the same token are readings of the same words, the longest first.
+    let mut ends: Vec<usize> = said.iter().map(|s| s.to).collect();
+    ends.sort_unstable();
+    ends.dedup();
+    ends.truncate(4);
+    let groups: Vec<Vec<&Said>> = ends
+        .iter()
+        .map(|end| said.iter().filter(|s| s.to == *end).collect())
+        .collect();
+    let mut chosen: Vec<Option<&Said>> = groups.iter().map(|g| g.first().copied()).collect();
+    let mut ambiguous = false;
+    let ranges = |chosen: &[Option<&Said>]| -> Vec<(usize, usize)> {
+        chosen.iter().flatten().map(|s| (s.from, s.to)).collect()
+    };
+    let try_out =
+        |chosen: &[Option<&Said>]| read(tokens.to_vec(), &ranges(chosen), ctx, lang, tolerant);
+    // Nobody is sent to 1,312 ft: "one thousand three hundred, one two three alpha bravo".
+    let strange = |s: &Scan| {
+        let odd = |i: &&Item| matches!(i, Item::Altitude(ft) if ft % 100 != 0);
+        s.doubts + s.rivals + s.items.iter().filter(odd).count()
+    };
+    for (g, group) in groups.iter().enumerate() {
+        let mut readings: Vec<(Option<&Said>, Scan)> = Vec::new();
+        // The complete call sign is never anything else.
+        let or_none = group.iter().all(|s| !s.full).then_some(None);
+        for option in group.iter().copied().map(Some).chain(or_none) {
+            chosen[g] = option;
+            readings.push((option, try_out(&chosen).scan));
+        }
+        let doubts = readings.iter().map(|r| strange(&r.1)).min().unwrap_or(0);
+        readings.retain(|r| strange(&r.1) == doubts);
+        let most = readings.iter().map(|r| r.1.items.len()).max().unwrap_or(0);
+        readings.retain(|r| r.1.items.len() == most);
+        let values = |s: &Scan| -> Vec<Item> {
+            let items = s.items.iter();
+            items
+                .filter(|i| !matches!(i, Item::Via(_)))
+                .cloned()
+                .collect()
+        };
+        let first = values(&readings[0].1);
+        ambiguous |= readings.iter().any(|r| values(&r.1) != first);
+        chosen[g] = readings[0].0;
+    }
+    let mut out = try_out(&chosen);
+    out.scan.doubts += usize::from(ambiguous);
+    let own = chosen.iter().flatten().any(|s| s.full);
+    out.callsign = if own {
+        CallsignMatch::Full
+    } else if chosen.iter().any(Option::is_some) {
+        CallsignMatch::Suffix
+    } else {
+        CallsignMatch::None
+    };
+    let taken = ranges(&chosen);
+    let mut free = tokens.to_vec();
+    for (from, to) in &taken {
+        for t in &mut free[*from..*to] {
+            t.kind = Kind::Gap;
+        }
+    }
+    let other = ctx
+        .callsign
+        .as_ref()
+        .and_then(|cs| other_callsign(&free, &units, cs, ctx, lang));
+    if let Some((name, from, to)) = other {
+        if out.callsign == CallsignMatch::None {
+            out = read(tokens.to_vec(), &[(from, to)], ctx, lang, tolerant);
+            out.callsign = CallsignMatch::Other(name);
+        }
+        out.scan.doubts += 1;
+    }
+    out
+}
+
+/// Somebody else's call sign, at the start or the end of the call.
+fn other_callsign(
+    tokens: &[Token],
+    units: &[String],
+    cs: &Callsign,
+    ctx: &ParseCtx,
+    lang: Lang,
+) -> Option<(String, usize, usize)> {
+    let own = alphanumeric(&cs.written);
+    if let Some((name, _)) = &cs.airline {
+        for from in 0..tokens.len() {
+            let Some(after) = spelled(units, from, &alphanumeric(name)) else {
                 continue;
-            }
-            if let Some(to) = spelled(after, &fold(number)) {
-                return (CallsignMatch::Full, Some((from, to)));
-            }
+            };
             let to = (after..tokens.len())
                 .find(|i| !matches!(tokens[*i].kind, Kind::Piece(_) | Kind::Letter(_)))
                 .unwrap_or(tokens.len());
-            if to > after {
-                let heard = units[after..to].concat();
-                let other = format!("{telephony} {}", heard.to_uppercase());
-                return (CallsignMatch::Other(other), Some((from, to)));
+            if to > after && tokens[from].kind != Kind::Gap {
+                let number = units[after..to].concat().to_uppercase();
+                return Some((format!("{name} {number}"), from, to));
             }
         }
     }
-    let full: String = fold(&cs.written)
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
-    let has_letter = |s: &str| s.bytes().any(|b| b.is_ascii_alphabetic());
-    if !has_letter(&full) {
-        return (CallsignMatch::None, None);
-    }
-    for from in 0..tokens.len() {
-        if let Some(to) = spelled(from, &full) {
-            return (CallsignMatch::Full, Some((from, to)));
-        }
-    }
-    let len = full.len();
-    let mut short: Vec<String> = (1..len.saturating_sub(2))
-        .map(|i| full[i..].to_string())
-        .collect();
-    if len > 4 {
-        short.push(format!("{}{}", &full[..1], &full[len - 3..]));
-        short.push(format!("{}{}", &full[..1], &full[len - 2..]));
-    }
-    // A short form counts only where a call sign is said, and never as the value of another slot.
     let place = |from: usize, to: usize| {
         let slot = from > 0
-            && [
-                "via", "runway", "short", "info", "squawk", "heading", "level", "qnh", "parking",
-            ]
+            && ["via", "runway", "short", "info", "parking", "direct"]
+                .iter()
+                .any(|c| tokens[from - 1].is(c));
+        let procedure = ["departure", "arrival"]
             .iter()
-            .any(|c| tokens[from - 1].is(c));
-        !slot && (from <= 5 || to == tokens.len())
+            .any(|c| from > 0 && tokens[from - 1].is(c) || tokens.get(to).is_some_and(|t| t.is(c)));
+        !slot && !procedure && (from <= 5 || to == tokens.len())
     };
-    for target in short.iter().filter(|s| has_letter(s)) {
-        for from in (0..tokens.len()).rev() {
-            if let Some(to) = spelled(from, target).filter(|to| place(from, *to)) {
-                return (CallsignMatch::Suffix, Some((from, to)));
-            }
-        }
-    }
-    // Somebody else's registration: same first letter, similar length, first or last words.
+    // Spelled out: "november four five six charlie delta".
     let is_unit = |t: &Token| {
         matches!(t.kind, Kind::Letter(_))
-            || matches!(&t.kind, Kind::Piece(e) if !matches!(e, Elem::Garbled | Elem::Hundred | Elem::Hundreds(_) | Elem::Thousand))
+            || matches!(
+                &t.kind,
+                Kind::Piece(Elem::Digit(_) | Elem::Teen(_) | Elem::Tens(_))
+            )
+            || matches!(&t.kind, Kind::Piece(Elem::Lit { frac: None, .. }))
+    };
+    let known = |raw: &str| {
+        ctx.names
+            .iter()
+            .chain(&ctx.stations)
+            .any(|n| fold(n).split_whitespace().any(|w| alphanumeric(w) == raw))
     };
     for from in 0..tokens.len() {
-        if from > 0 && is_unit(&tokens[from - 1]) || !matches!(tokens[from].kind, Kind::Letter(_)) {
+        let starts = matches!(tokens[from].kind, Kind::Letter(_))
+            && (from == 0 || !matches!(tokens[from - 1].kind, Kind::Letter(_)));
+        if !starts {
             continue;
         }
         let to = (from..tokens.len())
             .find(|i| !is_unit(&tokens[*i]))
             .unwrap_or(tokens.len());
         let heard = units[from..to].concat();
-        if place(from, to) && heard.len() + 1 >= len && heard.len() >= 4 && heard[..1] == full[..1]
-        {
-            return (CallsignMatch::Other(heard.to_uppercase()), Some((from, to)));
+        let enough = heard.len() >= 5 || heard.len() == 4 && own.starts_with(&heard[..1]);
+        if enough && place(from, to) && !known(&heard) {
+            return Some((heard.to_uppercase(), from, to));
         }
     }
-    (CallsignMatch::None, None)
+    // Written: "ZZ-ABC", "ptxyz", "pt xyz".
+    let word = |t: &Token| match &t.kind {
+        Kind::Unknown | Kind::Piece(Elem::Lit { frac: None, .. }) => true,
+        Kind::Letter(_) => t.raw.len() == 1,
+        // A misspelling the tolerance took for a word: "xyz" is not one.
+        Kind::Word(_) => concept(&t.raw, lang).is_none(),
+        _ => false,
+    };
+    let mut from = 0;
+    while from < tokens.len() {
+        let mut to = from + 1;
+        while tokens.get(to).is_some_and(|t| t.glued) {
+            to += 1;
+        }
+        let mut end = to;
+        let hyphen = to > from + 1;
+        if !hyphen
+            && tokens[from].raw.len() <= 2
+            && tokens.get(to).is_some_and(|t| t.raw.len() == 3)
+        {
+            end += 1;
+        }
+        let raws: Vec<&str> = tokens[from..end].iter().map(|t| t.raw.as_str()).collect();
+        let whole = raws.concat();
+        let letters = whole.bytes().all(|b| b.is_ascii_lowercase());
+        let shaped = whole.bytes().all(|b| b.is_ascii_alphanumeric())
+            && (5..=7).contains(&whole.len())
+            && whole.bytes().any(|b| b.is_ascii_lowercase());
+        let foreign = if letters && whole.len() == 5 {
+            hyphen && raws[0].len() <= 3 || own.starts_with(&whole[..2]) || unpronounceable(&whole)
+        } else {
+            // Mixed with digits: "N456CD", "9H-ABC", "GLO1456".
+            hyphen && whole.len() >= 5 && raws[raws.len() - 1].len() <= 4
+        };
+        if shaped
+            && foreign
+            && tokens[from..end].iter().all(word)
+            && place(from, end)
+            && !known(&whole)
+        {
+            return Some((whole.to_uppercase(), from, end));
+        }
+        from = to;
+    }
+    None
+}
+
+/// Five letters no word is made of, such as a registration written together.
+fn unpronounceable(word: &str) -> bool {
+    const STARTS: &str = "bl br ch cl cr dr dw fl fr gh gl gn gr kn kr ph pl pn pr ps qu rh sc sh sk sl sm sn sp sq st \
+        sw th tr tw wh wr";
+    const ENDS: &str =
+        "rst rth fth ght nds nts rds rks rms rps lls cks ngs nth tch tst xth lth mps cts pts sts";
+    let vowel = |c: char| "aeiouy".contains(c);
+    let start = !word[..2].contains(vowel) && !STARTS.split_whitespace().any(|s| s == &word[..2]);
+    let end = &word[word.len() - 3..];
+    start || !end.contains(vowel) && !ENDS.split_whitespace().any(|s| s == end)
+}
+
+/// Stations of this turn, in either language's form, anywhere in the call.
+fn hide_known_stations(tokens: &mut [Token], ctx: &ParseCtx) -> Option<usize> {
+    let mut first: Option<usize> = None;
+    for name in &ctx.stations {
+        let forms = [
+            name.clone(),
+            name_for(name, None, Lang::En),
+            name_for(name, None, Lang::Pt),
+        ];
+        for form in forms {
+            let words = split(&form);
+            // A bare place name may be the clearance limit.
+            if words.len() < 2 {
+                continue;
+            }
+            for from in 0..(tokens.len() + 1).saturating_sub(words.len()) {
+                let here = &mut tokens[from..from + words.len()];
+                if words.iter().zip(here.iter()).all(|(w, t)| w.raw == t.raw) {
+                    for t in here {
+                        t.kind = Kind::Gap;
+                    }
+                    first = Some(first.map_or(from, |f| f.min(from)));
+                }
+            }
+        }
+    }
+    first
 }
 
 /// "Boreal Approach, N123AB": the station's name must not look like a request.
@@ -385,16 +781,6 @@ fn hide_station(before: &mut [Token]) -> bool {
         }
     }
     hidden
-}
-
-fn station_prefix(tokens: &[Token], ctx: &ParseCtx) -> Option<usize> {
-    ctx.stations.iter().find_map(|name| {
-        let words = split(name);
-        let same = !words.is_empty()
-            && words.len() <= tokens.len()
-            && words.iter().zip(tokens).all(|(w, t)| w.raw == t.raw);
-        same.then_some(words.len())
-    })
 }
 
 /// "to", "for", "ate" and "won" become digits only where a digit is expected.
@@ -525,6 +911,7 @@ fn merge(tokens: Vec<Token>, lang: Lang, tolerant: bool) -> Vec<Token> {
             raw,
             kind,
             brk: tokens[i].brk,
+            glued: tokens[i].glued,
         });
         i = j;
     }

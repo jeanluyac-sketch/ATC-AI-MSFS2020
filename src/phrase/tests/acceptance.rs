@@ -1069,7 +1069,6 @@ fn corpus_accuracy_and_good_cases() {
 }
 
 #[test]
-#[ignore = "BUG: utterances of the corpus that are misunderstood (VFR, pede, qual o vento, com você, outro indicativo, cento e vinte e um nove, dígitos comidos)"]
 fn corpus_known_failures() {
     let bad: Vec<String> = corpus()
         .filter(|(_, c)| c.4)
@@ -1296,17 +1295,17 @@ const ASR_PT: &[Heard] = &[
     (
         3,
         "Tacivia alfa, dois brabo manter posição antes da pista ou no oito.",
-        true,
+        false,
     ),
     (
         3,
         "Tacivia alfa, dois bravo manter posição antes da pista ou no oito.",
-        true,
+        false,
     ),
     (
         3,
         "Táxi via alfa dois bravo manter posição antes da pista o no oito.",
-        true,
+        false,
     ),
     (
         4,
@@ -1495,7 +1494,6 @@ fn recogniser_losses_are_never_complete() {
 
 /// A garbled digit must not turn into a different, valid value that then passes.
 #[test]
-#[ignore = "BUG: a garbled recogniser word drops a digit and the rest passes as another value"]
 fn recogniser_garble_never_completes_another_value() {
     let mut bad = Vec::new();
     for (reference, spec, text) in [
@@ -1517,7 +1515,6 @@ fn recogniser_garble_never_completes_another_value() {
 }
 
 #[test]
-#[ignore = "BUG: typical recogniser spellings are not understood (write, ou no, umo, Tacivia, sione, vista, taxes, alphabo)"]
 fn recogniser_typical_errors_are_understood() {
     let mut bad = Vec::new();
     for (lang, reference, text, spec) in [
@@ -1886,7 +1883,6 @@ fn refusals_and_instruction_swaps_that_are_caught() {
 }
 
 #[test]
-#[ignore = "BUG: a short call sign after a number eats its last digit; the wrong value is Complete"]
 fn digits_eaten_by_the_call_sign() {
     // "two two, three alpha bravo" is read as runway 2 + "23AB".
     never_complete(
@@ -1900,7 +1896,6 @@ fn digits_eaten_by_the_call_sign() {
 }
 
 #[test]
-#[ignore = "BUG: the correct value followed by the short call sign is reported Wrong"]
 fn correct_value_before_the_call_sign() {
     always_complete(
         Lang::En,
@@ -1916,7 +1911,6 @@ fn correct_value_before_the_call_sign() {
 }
 
 #[test]
-#[ignore = "BUG: a second value after a comma is dropped, the first one is Complete"]
 fn two_values_split_by_punctuation() {
     let mut bad = accepted(
         Lang::En,
@@ -1933,7 +1927,6 @@ fn two_values_split_by_punctuation() {
 }
 
 #[test]
-#[ignore = "BUG: self-correction without the word 'correction' keeps the first value"]
 fn spoken_self_corrections() {
     let mut bad = accepted(
         Lang::En,
@@ -1955,7 +1948,6 @@ fn spoken_self_corrections() {
 }
 
 #[test]
-#[ignore = "BUG: 'correction' that replaces only part of a value leaves the old one in force"]
 fn partial_corrections() {
     let mut bad = accepted(
         Lang::En,
@@ -1980,7 +1972,6 @@ fn partial_corrections() {
 }
 
 #[test]
-#[ignore = "BUG: two runway designators said, the second is ignored"]
 fn two_designators() {
     let mut bad = accepted(
         Lang::En,
@@ -1998,7 +1989,6 @@ fn two_designators() {
 }
 
 #[test]
-#[ignore = "BUG: denials other than negative/no/cannot are read as acceptance"]
 fn denials_not_recognised() {
     let mut bad = accepted(
         Lang::En,
@@ -2016,7 +2006,6 @@ fn denials_not_recognised() {
 }
 
 #[test]
-#[ignore = "BUG: questions and requests that repeat the values are Complete"]
 fn questions_and_requests() {
     let mut bad = accepted(
         Lang::En,
@@ -2046,7 +2035,6 @@ fn questions_and_requests() {
 }
 
 #[test]
-#[ignore = "BUG: an ICAO code one letter off is matched to the known name, wrong destination is Complete"]
 fn limit_code_is_not_fuzzy() {
     never_complete(
         Lang::En,
@@ -2187,7 +2175,6 @@ fn numbers_are_read_correctly() {
 }
 
 #[test]
-#[ignore = "BUG: singular of one is missing (one miles, one knots, uma horas, uma milhas, um nós)"]
 fn singular_of_one() {
     let traffic = Action::Traffic {
         clock: 1,
@@ -2349,7 +2336,6 @@ fn validator_accepts_honest_variations() {
 }
 
 #[test]
-#[ignore = "BUG: the written reference of an IFR clearance is rejected (airport code compared by case)"]
 fn validator_accepts_its_own_written_form() {
     let actions = [
         Action::IfrClearance {
@@ -2388,7 +2374,6 @@ fn validator_accepts_its_own_written_form() {
 }
 
 #[test]
-#[ignore = "BUG: a clearance rewritten as a question, or with a stray repeated word, is accepted"]
 fn validator_rejects_questions_and_strays() {
     for text in [
         format!("{CS}, is runway two seven left cleared for takeoff?"),
@@ -2484,7 +2469,6 @@ fn hostile_text_neither_panics_nor_stalls() {
 }
 
 #[test]
-#[ignore = "BUG: parse and parse_intercom are quadratic, 100 thousand characters take many seconds"]
 fn hundred_thousand_characters_in_a_second() {
     none(&run_hostile(&hostile(100_000)));
 }
@@ -2561,7 +2545,6 @@ fn stop_stops() {
 }
 
 #[test]
-#[ignore = "BUG: several natural ways to say stop are not Stop"]
 fn stop_variations() {
     let mut bad = Vec::new();
     for (lang, text) in [
@@ -2612,7 +2595,6 @@ fn not_acted(cases: &[(Lang, &str)]) {
 }
 
 #[test]
-#[ignore = "BUG: a negated order is carried out (PM, não peça táxi -> Transmit)"]
 fn negated_orders_are_not_carried_out() {
     not_acted(&[
         (Lang::Pt, "PM, não peça táxi"),
@@ -2625,7 +2607,6 @@ fn negated_orders_are_not_carried_out() {
 }
 
 #[test]
-#[ignore = "BUG: an ordinary remark with a keyword becomes a radio order"]
 fn remarks_are_not_orders() {
     not_acted(&[
         (Lang::En, "nice weather today"),

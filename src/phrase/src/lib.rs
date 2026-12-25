@@ -8,6 +8,8 @@ mod parse;
 mod pilot;
 mod readback;
 mod render;
+mod scan;
+mod station;
 mod tokens;
 mod validate;
 mod words;
@@ -17,6 +19,7 @@ pub use parse::{CallsignMatch, Intent, ParseCtx, Parsed, parse};
 pub use pilot::{PilotRequest, pilot_readback, pilot_request};
 pub use readback::{Readback, check_readback};
 pub use render::{RenderCtx, render};
+pub use station::station_name;
 pub use validate::{Reject, validate};
 
 #[cfg(test)]

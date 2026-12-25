@@ -3,12 +3,13 @@
 //! FAA-EN and DECEA-PT wording has not been checked against the editions in force (V05-04).
 
 use atc_contracts::atc::{
-    Action, AtisInfo, Callsign, ClearanceVerb, Grounding, Item, Lang, Profile, Rendered, Side,
-    Station, UnableReason,
+    Action, AtisInfo, Callsign, ClearanceVerb, Grounding, Item, Lang, Profile, Rendered, Role,
+    Side, Station, UnableReason,
 };
 
 use crate::numbers::{self as num, Say, digits};
 use crate::parse::ParseCtx;
+use crate::station::{name_for, station_name};
 use crate::tokens::{Kind, lex};
 use crate::words::phonetic;
 
@@ -99,7 +100,7 @@ impl<'a> Phrase<'a> {
     }
 
     pub fn station(&mut self) -> Say {
-        let name = self.ctx.station.name.clone();
+        let name = station_name(self.ctx.station, self.ctx.profile);
         self.name(&name)
     }
 
@@ -308,7 +309,11 @@ impl<'a> Phrase<'a> {
     pub fn speed(&mut self, kt: u16) {
         let kt = kt.to_string();
         let kt = Say::new(digits(&kt, self.lang), kt);
-        self.tr("speed {} knots", "velocidade {} nós", &[&kt]);
+        if kt.w == "1" {
+            self.tr("speed {} knot", "velocidade {} nó", &[&kt]);
+        } else {
+            self.tr("speed {} knots", "velocidade {} nós", &[&kt]);
+        }
     }
 
     /// Joins the segments and lists every number, phonetic word and name in both forms.
@@ -411,7 +416,7 @@ fn content(p: &mut Phrase, action: &Action) {
             p.verb(ClearanceVerb::Pushback);
             if let Some(mag) = facing_mag {
                 let dir = Say::same(compass(*mag, lang));
-                p.tr("facing {}", "proa {}", &[&dir]);
+                p.tr("facing {}", "de frente para {}", &[&dir]);
             }
         }
         Action::Taxi {
@@ -469,7 +474,7 @@ fn content(p: &mut Phrase, action: &Action) {
         Action::ContinueApproach { runway, reason } => {
             p.item(&Item::Runway(runway.clone()));
             p.tr("continue approach", "continue aproximação", &[]);
-            free_text(p, reason.as_deref());
+            say_reason(p, reason.as_deref());
         }
         Action::GoAround { alt_ft, .. } => {
             p.verb(ClearanceVerb::GoAround);
@@ -488,7 +493,7 @@ fn content(p: &mut Phrase, action: &Action) {
             } else {
                 p.tr(
                     "join {} hand circuit {}",
-                    "entre no circuito pela {}, {}",
+                    "entre no circuito de tráfego pela {} para a {}",
                     &[&side, &r],
                 );
             }
@@ -563,8 +568,17 @@ fn content(p: &mut Phrase, action: &Action) {
             p.tr("traffic", "tráfego", &[]);
             let clock = Say::new(small(*clock, lang), clock.to_string());
             let nm_say = Say::new(small(*nm, lang), nm.to_string());
-            p.tr("{} o'clock", "{} horas", &[&clock]);
-            p.tr("{} miles", "{} milhas", &[&nm_say]);
+            let hours = if clock.w == "1" {
+                "{} hora"
+            } else {
+                "{} horas"
+            };
+            p.tr("{} o'clock", hours, &[&clock]);
+            if *nm == 1 {
+                p.tr("{} mile", "{} milha", &[&nm_say]);
+            } else {
+                p.tr("{} miles", "{} milhas", &[&nm_say]);
+            }
             match alt_ft {
                 Some(alt) => {
                     let a = p.altitude(*alt);
@@ -588,8 +602,8 @@ fn content(p: &mut Phrase, action: &Action) {
                 p.tr("runway in use {}", "pista em uso {}", &[&r]);
             }
         }
-        Action::Handoff { name, freq, .. } => {
-            contact(p, name, *freq);
+        Action::Handoff { name, role, freq } => {
+            contact(p, name, Some(*role), *freq);
             p.courtesy(["", "good day", "goodbye"], ["", "bom voo", "até logo"]);
         }
         Action::ReadbackCorrect => p.tr("readback correct", "cotejamento correto", &[]),
@@ -634,7 +648,7 @@ fn content(p: &mut Phrase, action: &Action) {
         }
         Action::RedirectTo { name, freq } => {
             p.tr("for that request", "para essa solicitação", &[]);
-            contact(p, name, *freq);
+            contact(p, name, None, *freq);
         }
         Action::CheckAltitude { alt_ft } => {
             let a = p.altitude(*alt_ft);
@@ -722,8 +736,8 @@ pub(crate) fn taxi_route(p: &mut Phrase, vias: &[String], parking: Option<&str>)
     }
 }
 
-fn contact(p: &mut Phrase, name: &str, freq: atc_contracts::sim::Hz) {
-    let name = p.name(name);
+fn contact(p: &mut Phrase, name: &str, role: Option<Role>, freq: atc_contracts::sim::Hz) {
+    let name = p.name(&name_for(name, role, p.lang));
     let f = num::frequency(freq, p.ctx.profile);
     p.tr("contact {} {}", "chame {} em {}", &[&name, &f]);
 }
@@ -739,6 +753,18 @@ pub(crate) fn free_text(p: &mut Phrase, text: Option<&str>) {
     if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
         let text = p.name(text);
         p.say("{}", &[&text]);
+    }
+}
+
+/// Reasons the engine gives, in both languages. Any other text is left out: its language is unknown.
+const REASONS: &[(&str, &str)] = &[("traffic on the runway", "tráfego na pista")];
+
+fn say_reason(p: &mut Phrase, reason: Option<&str>) {
+    let known = REASONS
+        .iter()
+        .find(|(en, pt)| reason.is_some_and(|r| r.trim() == *en || r.trim() == *pt));
+    if let Some((en, pt)) = known {
+        p.tr(en, pt, &[]);
     }
 }
 
@@ -790,10 +816,12 @@ fn atis(p: &mut Phrase, info: &AtisInfo) {
 
 fn visibility(p: &mut Phrase, m: u32) {
     let lang = p.lang;
-    let count = |n: u32| Say::new(digits(&n.to_string(), lang), n.to_string());
+    let count = |n: u32| Say::new(small(n as u8, lang), n.to_string());
     if p.faa() && m >= 1609 {
         // Rounded down: never report better visibility than there is.
-        p.say("visibility {} statute miles", &[&count((m / 1609).min(10))]);
+        let miles = (m / 1609).min(10);
+        let unit = if miles == 1 { "mile" } else { "miles" };
+        p.say(&format!("visibility {{}} statute {unit}"), &[&count(miles)]);
     } else if m >= 5000 {
         p.tr(
             "visibility {} kilometres",

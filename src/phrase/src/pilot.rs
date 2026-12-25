@@ -7,6 +7,7 @@ use crate::parse::Intent;
 use crate::render::{
     Phrase, RenderCtx, approach_clearance, approach_name, climb, runway_clearance, taxi_route,
 };
+use crate::station::name_for;
 use crate::words::phonetic;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,11 +146,7 @@ pub fn pilot_request(req: &PilotRequest, ctx: &RenderCtx) -> Rendered {
                         p.tr("descending {}", "descendo para {}", &[&to]);
                     }
                 }
-                None => p.tr(
-                    "with you, maintaining {}",
-                    "na escuta, mantendo {}",
-                    &[&now],
-                ),
+                None => p.tr("maintaining {}", "mantendo {}", &[&now]),
             }
             information(&mut p, *info);
         }
@@ -306,7 +303,11 @@ pub fn pilot_readback(action: &Action, ctx: &RenderCtx) -> Rendered {
             }
         }
         Action::Handoff { name, freq, .. } | Action::RedirectTo { name, freq } => {
-            let name = p.name(name);
+            let role = match action {
+                Action::Handoff { role, .. } => Some(*role),
+                _ => None,
+            };
+            let name = p.name(&name_for(name, role, p.lang));
             let f = num::frequency(*freq, ctx.profile);
             p.say("{} {}", &[&name, &f]);
         }

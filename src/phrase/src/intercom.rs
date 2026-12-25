@@ -3,8 +3,8 @@
 use atc_contracts::atc::{Lang, Profile};
 
 use crate::numbers::{digits, runway_parts};
-use crate::parse::{Intent, ParseCtx, parse};
-use crate::words::{fold, phonetic, vocab};
+use crate::parse::{Intent, ParseCtx, parse, too_long};
+use crate::words::{concept, fold, phonetic, vocab};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PmOrder {
@@ -21,56 +21,184 @@ pub enum PmOrder {
 }
 
 /// "PM, peça táxi", "PM, pare", "PM, sintonize", "repete".
+///
+/// Stopping always wins; an order needs an order verb or a short sentence that is the call itself.
+/// Anything else, and any negated order, is `Unknown`.
 pub fn parse_intercom(text: &str, lang: Lang) -> PmOrder {
-    let folded = fold(text);
+    if too_long(text) {
+        return PmOrder::Unknown;
+    }
+    let folded = fold(text).replace(['\'', '’'], "");
+    // Address, hesitation, politeness and "can you" come before the order and mean nothing.
     let words: Vec<&str> = folded
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty() && !matches!(*w, "pm" | "copiloto" | "copilot" | "pilot"))
+        .filter(|w| !w.is_empty())
+        .filter(|w| {
+            !matches!(
+                *w,
+                "pm" | "copiloto"
+                    | "copilot"
+                    | "uh"
+                    | "ah"
+                    | "eh"
+                    | "hm"
+                    | "um"
+                    | "e"
+                    | "por"
+                    | "favor"
+                    | "please"
+                    | "agora"
+                    | "now"
+            )
+        })
         .collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    let asks = has(&[
-        "peca", "pede", "pedir", "solicite", "solicita", "informe", "informa", "diga", "avise",
-        "avisa", "chame", "chama", "reporte", "reporta", "ask", "request", "tell", "report",
-        "call", "declare", "declara",
+    let pair = |a: &str, b: &str| words.windows(2).any(|w| w == [a, b]);
+    let negated = has(&[
+        "nao", "nunca", "nem", "jamais", "not", "dont", "never", "wont", "cannot", "cant",
+        "shouldnt",
     ]);
-    // "para" is also a preposition, so alone or first it means stop.
-    if has(&["pare", "parar", "stop", "silencio", "quiet"])
-        || words.first().is_some_and(|w| *w == "para")
-        || has(&["cancela", "cancele", "cancel"]) && !has(&["mayday", "emergencia", "emergency"])
+    let emergency = has(&["mayday", "pan", "emergencia", "emergency"]);
+    let first = words.first().copied().unwrap_or("");
+    let after_no = words
+        .iter()
+        .copied()
+        .find(|w| !matches!(*w, "nao" | "no"))
+        .unwrap_or("");
+    // "para" is also a preposition: it means stop first in the sentence or in "para com isso".
+    if has(&[
+        "pare", "parar", "stop", "silencio", "silence", "quiet", "quieto", "quieta", "calado",
+        "cala", "chega", "abort", "aborta", "aborte", "abortar",
+    ]) || after_no == "para"
+        || pair("para", "com")
+        || pair("shut", "up")
+        || has(&["cancela", "cancele", "cancel"]) && !emergency
+        || negated
+            && has(&[
+                "transmita",
+                "transmite",
+                "transmitir",
+                "transmit",
+                "fala",
+                "fale",
+                "falar",
+                "talk",
+                "speak",
+            ])
     {
         return PmOrder::Stop;
     }
-    if has(&["coteje", "coteja", "cotejar", "readback"]) || folded.contains("read back") {
-        return PmOrder::ReadBack;
+    if words.len() <= 3 {
+        if matches!(first, "nao" | "no" | "negativo" | "negative" | "nope")
+            && words[1..]
+                .iter()
+                .all(|w| matches!(*w, "nao" | "no" | "obrigado" | "thanks"))
+        {
+            return PmOrder::No;
+        }
+        if matches!(
+            first,
+            "sim"
+                | "afirmativo"
+                | "positivo"
+                | "confirmo"
+                | "confirma"
+                | "confirmado"
+                | "ok"
+                | "yes"
+                | "affirm"
+                | "affirmative"
+                | "confirm"
+                | "confirmed"
+        ) && !negated
+        {
+            return PmOrder::Yes;
+        }
     }
-    if has(&["sintonize", "sintoniza", "sintonizar", "tune", "swap"])
-        || has(&["troque", "troca", "mude", "muda", "change", "switch"])
-            && has(&["frequencia", "frequency", "radio"])
-    {
-        return PmOrder::Tune;
+    if negated || text.contains('?') {
+        return PmOrder::Unknown;
     }
-    if has(&["squawk", "transponder", "acione"]) {
-        return PmOrder::Squawk;
-    }
-    let repeat = has(&["repita", "repete", "repetir", "repeat"]) || folded.contains("say again");
-    if repeat && !asks {
-        return PmOrder::Repeat;
-    }
-    let vocabulary = |w: &&str| !matches!(*w, "peca" | "pede" | "pedir" | "ask" | "tell");
-    let call = words
+    let start = words
         .iter()
-        .copied()
-        .filter(vocabulary)
-        .collect::<Vec<_>>()
-        .join(" ");
+        .position(|w| {
+            !matches!(
+                *w,
+                "pode" | "poderia" | "can" | "could" | "you" | "voce" | "go" | "ahead" | "and"
+            )
+        })
+        .unwrap_or(words.len());
+    let words = &words[start..];
+    let Some((verb, rest)) = words.split_first() else {
+        return PmOrder::Unknown;
+    };
+    let rest_has = |list: &[&str]| rest.iter().any(|w| list.contains(w));
+    match *verb {
+        "coteje" | "coteja" | "cotejar" | "readback" => return PmOrder::ReadBack,
+        "read" if rest.first() == Some(&"back") => return PmOrder::ReadBack,
+        "sintonize" | "sintoniza" | "sintonizar" | "tune" | "swap" => return PmOrder::Tune,
+        "troque" | "troca" | "trocar" | "mude" | "muda" | "mudar" | "change" | "switch"
+            if rest_has(&["frequencia", "frequency", "radio"]) =>
+        {
+            return PmOrder::Tune;
+        }
+        "squawk" | "acione" | "aciona" => return PmOrder::Squawk,
+        "set" | "ajuste" | "coloque" | "coloca" if rest_has(&["squawk", "transponder"]) => {
+            return PmOrder::Squawk;
+        }
+        "repita" | "repete" | "repetir" | "repeat" => return PmOrder::Repeat,
+        "say" if rest.first() == Some(&"again") => return PmOrder::Repeat,
+        _ => {}
+    }
+    let ordered = matches!(
+        *verb,
+        "peca"
+            | "pede"
+            | "pedir"
+            | "solicite"
+            | "solicita"
+            | "solicitar"
+            | "informe"
+            | "informa"
+            | "diga"
+            | "avise"
+            | "avisa"
+            | "chame"
+            | "chama"
+            | "reporte"
+            | "reporta"
+            | "transmita"
+            | "transmite"
+            | "declare"
+            | "declara"
+            | "ask"
+            | "request"
+            | "tell"
+            | "report"
+            | "call"
+            | "transmit"
+            | "say"
+    );
+    let call = if ordered { rest } else { words }.join(" ");
+    let ctx = ParseCtx::default();
+    // Without an order verb every word must belong to the call: "nice landing" is a remark.
+    let bare = |w: &&str| {
+        concept(w, lang).is_some_and(|c| c != "greet" && c != "negative")
+            || crate::numbers::number_word(w, lang).is_some()
+    };
+    if !ordered && !(words.len() <= 6 && words.iter().all(bare)) {
+        return PmOrder::Unknown;
+    }
     let as_request = match lang {
         Lang::En => format!("request {call}"),
         Lang::Pt => format!("solicito {call}"),
     };
     // As said first: "diga que livramos a pista" is a report, not a request.
-    for text in [&call, &as_request] {
-        let intent = parse(text, lang, &ParseCtx::default()).intent;
-        match intent {
+    let noun = ordered || words.len() <= 2 && concept(verb, lang) != Some("");
+    for text in [Some(&call), noun.then_some(&as_request)]
+        .into_iter()
+        .flatten()
+    {
+        match parse(text, lang, &ctx).intent {
             Intent::Unknown
             | Intent::Readback
             | Intent::Acknowledge
@@ -80,23 +208,8 @@ pub fn parse_intercom(text: &str, lang: Lang) -> PmOrder {
             | Intent::Unable
             | Intent::Standby
             | Intent::InitialCall => {}
-            _ => return PmOrder::Transmit(intent),
+            intent => return PmOrder::Transmit(intent),
         }
-    }
-    if has(&[
-        "sim",
-        "afirmativo",
-        "positivo",
-        "confirmo",
-        "ok",
-        "yes",
-        "affirm",
-        "affirmative",
-    ]) {
-        return PmOrder::Yes;
-    }
-    if has(&["nao", "negativo", "no", "negative"]) {
-        return PmOrder::No;
     }
     PmOrder::Unknown
 }

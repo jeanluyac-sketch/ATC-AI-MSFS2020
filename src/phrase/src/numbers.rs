@@ -206,18 +206,25 @@ pub fn wind(wind: Wind, profile: Profile) -> Say {
     let dir = heading(wind.dir_mag, lang);
     let kt = wind.kt.to_string();
     let kt_s = digits(&kt, lang);
+    let one = wind.kt == 1;
+    let knots = match (lang, one) {
+        (Lang::En, true) => "knot",
+        (Lang::En, false) => "knots",
+        (Lang::Pt, true) => "nó",
+        (Lang::Pt, false) => "nós",
+    };
     match profile {
         Profile::IcaoEn => Say::new(
-            format!("wind {} degrees {kt_s} knots", dir.s),
-            format!("wind {} degrees {kt} knots", dir.w),
+            format!("wind {} degrees {kt_s} {knots}", dir.s),
+            format!("wind {} degrees {kt} {knots}", dir.w),
         ),
         Profile::FaaEn => Say::new(
             format!("wind {} at {kt_s}", dir.s),
             format!("wind {} at {kt}", dir.w),
         ),
         Profile::DeceaPt => Say::new(
-            format!("vento {} graus {kt_s} nós", dir.s),
-            format!("vento {} graus {kt} nós", dir.w),
+            format!("vento {} graus {kt_s} {knots}", dir.s),
+            format!("vento {} graus {kt} {knots}", dir.w),
         ),
     }
 }
@@ -400,7 +407,7 @@ pub fn number_like(raw: &str, lang: Lang) -> bool {
         Lang::En => EN,
         Lang::Pt => PT,
     };
-    raw.len() >= 3
+    (3..=24).contains(&raw.len())
         && table
             .split_whitespace()
             .any(|w| crate::words::distance(raw, w) <= 1)
@@ -443,6 +450,12 @@ fn evaluate_opt(run: &[Elem]) -> Option<Number> {
             quantity: false,
         });
     }
+    // "cento e vinte e um nove": the recogniser dropped "decimal" of a frequency.
+    if tail.is_none()
+        && let Some(n) = spoken_frequency(head)
+    {
+        return Some(n);
+    }
     let quantity = head.iter().any(|e| {
         matches!(
             e,
@@ -465,6 +478,21 @@ fn evaluate_opt(run: &[Elem]) -> Option<Number> {
         quantity: quantity && frac.is_none(),
         int,
         frac,
+    })
+}
+
+fn spoken_frequency(run: &[Elem]) -> Option<Number> {
+    let tail = match run {
+        [Elem::Hundreds(1), tail @ ..] | [Elem::Digit(1), Elem::Hundred, tail @ ..] => tail,
+        _ => return None,
+    };
+    let said = concat(tail)?;
+    let (mhz, frac) = (said.get(..2)?, said.get(2..)?);
+    let vhf = (18..=36).contains(&mhz.parse::<u32>().ok()?);
+    (vhf && (1..=3).contains(&frac.len())).then(|| Number {
+        int: format!("1{mhz}"),
+        frac: Some(frac.into()),
+        quantity: false,
     })
 }
 

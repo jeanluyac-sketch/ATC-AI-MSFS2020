@@ -10,6 +10,7 @@ use crate::tokens::name_key;
 
 /// Both lists carry the expected items, ready for `RequestReadback` and `CorrectReadback`.
 ///
+/// `Complete` needs positive proof: every item matches and nothing suspicious is left over.
 /// `Wrong` wins over `Missing`. The call sign is judged by the caller through `Parsed::callsign`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Readback {
@@ -47,6 +48,8 @@ pub fn check_readback(expected: &[Item], heard: &Parsed) -> Readback {
     }
     if !wrong.is_empty() {
         Readback::Wrong(wrong)
+    } else if heard.doubt {
+        Readback::Missing(expected.to_vec())
     } else if !missing.is_empty() {
         Readback::Missing(missing)
     } else {
