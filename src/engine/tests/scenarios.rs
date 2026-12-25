@@ -1475,3 +1475,58 @@ fn an_aircraft_found_in_the_air_is_followed_from_there() {
     );
     assert_eq!(v.expected.map(|s| s.role), Some(Role::Departure));
 }
+
+#[test]
+fn the_short_cue_closes_every_instruction_in_every_profile() {
+    use atc_contracts::atc::Profile;
+    for profile in [Profile::IcaoEn, Profile::FaaEn, Profile::DeceaPt] {
+        let cfg = EngineConfig {
+            profile,
+            ..EngineConfig::default()
+        };
+        let mut b = Bench::with(0, cfg, true);
+        let mut last = None;
+        let mut asked = vec![];
+        while !b.engine.view().ended {
+            assert!(b.now < 4000.0, "{}", b.text());
+            b.step();
+            let now = pending(&b);
+            if now == last {
+                continue;
+            }
+            last = now;
+            let Some(action) = &last else { continue };
+            let mut e = b.engine.clone();
+            let say = |e: &mut atc_engine::Engine, text: String| {
+                let tx = PilotTx {
+                    text,
+                    from: TxFrom::Pilot,
+                    com: 1,
+                    low_confidence: false,
+                };
+                let plan = e.plan_turn(&b.world(), &tx);
+                e.apply(&b.world(), &plan, plan.default, None)
+            };
+            say(&mut e, "Roger, ZZ-DMO".into());
+            if e.view().pending.is_none() {
+                continue; // no item is mandatory
+            }
+            let outs = say(&mut e, "Roger, ZZ-DMO".into());
+            asked.push(words(&outs, "RequestReadback"));
+            let cue = e.cues(&b.world())[0].say.clone();
+            say(&mut e, cue.clone());
+            let left = e.view().pending;
+            assert!(
+                left.as_ref() != Some(action),
+                "{profile:?} {action:?}: {cue}"
+            );
+        }
+        let word = if profile == Profile::DeceaPt {
+            "confirme "
+        } else {
+            "confirm "
+        };
+        assert!(asked.len() > 8, "{asked:?}");
+        assert!(asked.iter().all(|t| t.contains(word)), "{asked:#?}");
+    }
+}
