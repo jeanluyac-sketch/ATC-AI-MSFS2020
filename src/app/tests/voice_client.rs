@@ -6,10 +6,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use atc_app::session::{Deps, Install, Session, Voice};
 use atc_app::voice_client::VoiceClient;
 use atc_contracts::atc::Lang;
-use atc_contracts::ui::VoiceStatus;
+use atc_contracts::ui::{Settings, UiCommand, VoiceStatus};
 use atc_contracts::voice::{VoiceReply, VoiceRequest, read_frame, write_frame};
+
+#[allow(dead_code)]
+mod common;
+use common::{Bench, Fakes};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -18,13 +23,25 @@ fn main() {
         Some("--app") => return app(&args[2]),
         _ => {}
     }
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 11] = [
         ("answers", answers),
         ("large_audio_does_not_block", large_audio_does_not_block),
         ("idle_ends_the_process", idle_ends_the_process),
         ("one_crash_is_hidden", one_crash_is_hidden),
         ("second_crash_gives_up", second_crash_gives_up),
         ("stuck_process_is_replaced", stuck_process_is_replaced),
+        (
+            "a_crash_with_nothing_asked_is_no_failure",
+            a_crash_with_nothing_asked_is_no_failure,
+        ),
+        (
+            "a_sentence_survives_the_sleep_of_the_computer",
+            a_sentence_survives_the_sleep_of_the_computer,
+        ),
+        (
+            "two_failures_are_told_and_can_be_tried_again",
+            two_failures_are_told_and_can_be_tried_again,
+        ),
         ("missing_executable", missing_executable),
         ("dies_with_the_app", dies_with_the_app),
     ];
@@ -44,12 +61,18 @@ fn fake(dir: &Path) {
     }
     while let Some((request, binary)) = read_frame::<VoiceRequest>(&mut r).unwrap() {
         let work = !matches!(request, VoiceRequest::Load { .. });
+        if work {
+            let _ = std::fs::write(dir.join("asked"), "");
+        }
         // `create_new` succeeds only for the first process of the test.
         let first = || std::fs::File::create_new(dir.join("seen")).is_ok();
         if work && (mode == "crash" || mode == "crash-once" && first()) {
             std::process::exit(3);
         }
-        if work && mode == "hang-once" && first() {
+        if mode == "quit-once" && !work && first() {
+            std::process::exit(3);
+        }
+        if work && (mode == "hang" || mode == "hang-once" && first()) {
             std::thread::sleep(Duration::from_secs(60));
         }
         let (reply, out) = match request {
@@ -89,6 +112,7 @@ fn dir(mode: &str) -> PathBuf {
     let dir = folder(mode);
     std::fs::create_dir_all(&dir).unwrap();
     let _ = std::fs::remove_file(dir.join("seen"));
+    let _ = std::fs::remove_file(dir.join("asked"));
     dir
 }
 
@@ -199,6 +223,107 @@ fn stuck_process_is_replaced() {
     }
     c.tick(31.0);
     assert_eq!(next(&mut c), transcript(1, "16 "));
+}
+
+fn a_crash_with_nothing_asked_is_no_failure() {
+    let mut c = client("quit-once");
+    c.warm_up(Lang::En);
+    let start = Instant::now();
+    while c.status() != VoiceStatus::Idle {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        assert!(c.poll().is_empty());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    c.transcribe(1, Lang::En, vec![], &[0; 16]);
+    assert_eq!(next(&mut c), transcript(1, "16 "));
+}
+
+/// The real client behind a session.
+struct Real(VoiceClient);
+
+impl Voice for Real {
+    fn installed(&self, _: Lang) -> bool {
+        true
+    }
+    fn install(&mut self, _: Lang) -> Result<(), String> {
+        Ok(())
+    }
+    fn installing(&mut self) -> Option<Install> {
+        None
+    }
+    fn set_idle(&mut self, idle_s: u32) {
+        self.0.set_idle(idle_s);
+    }
+    fn warm_up(&mut self, lang: Lang) {
+        self.0.warm_up(lang);
+    }
+    fn transcribe(&mut self, id: u64, lang: Lang, hints: Vec<String>, pcm: &[i16]) {
+        self.0.transcribe(id, lang, hints, pcm);
+    }
+    fn speak(&mut self, id: u64, lang: Lang, voice: u32, speed: f32, text: String) {
+        self.0.speak(id, lang, voice, speed, text);
+    }
+    fn poll(&mut self) -> Vec<(VoiceReply, Vec<i16>)> {
+        self.0.poll()
+    }
+    fn tick(&mut self, now: f64) {
+        self.0.tick(now);
+    }
+    fn status(&self) -> VoiceStatus {
+        self.0.status()
+    }
+    fn pid(&self) -> Option<u32> {
+        self.0.pid()
+    }
+    fn retry(&mut self) {
+        self.0.retry();
+    }
+}
+
+fn flight(mode: &str) -> (Bench, Fakes) {
+    let fakes = Fakes::new();
+    let deps = Deps {
+        voice: Some(Box::new(Real(client(mode)))),
+        ..fakes.deps()
+    };
+    let b = Bench::new(Session::demo(0, deps, Settings::default()));
+    (b, fakes)
+}
+
+fn asked_to_speak(mode: &str) {
+    let start = Instant::now();
+    while !folder(mode).join("asked").exists() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn a_sentence_survives_the_sleep_of_the_computer() {
+    let (mut b, fakes) = flight("hang-once");
+    b.run(2.0);
+    asked_to_speak("hang-once");
+    let now = b.s.now();
+    b.sleep(7200.0);
+    b.run(1.0);
+    // The hours do not count against the process, nor for the flight.
+    assert!(b.s.now() - now < 2.0);
+    assert!(fakes.sound.borrow().clips.is_empty());
+    b.run(30.0);
+    b.wait(|_| !fakes.sound.borrow().clips.is_empty());
+    assert!(!b.has("A voz falhou"), "{}", b.text());
+}
+
+fn two_failures_are_told_and_can_be_tried_again() {
+    let (mut b, _fakes) = flight("hang");
+    b.run(2.0);
+    asked_to_speak("hang");
+    b.run(31.0);
+    assert!(!b.has("A voz falhou"), "{}", b.text());
+    b.run(31.0);
+    assert!(b.has("A voz falhou"), "{}", b.text());
+    assert!(matches!(b.s.model().voice, VoiceStatus::Unavailable(_)));
+    b.s.command(UiCommand::InstallVoice(Lang::En));
+    assert!(!matches!(b.s.model().voice, VoiceStatus::Unavailable(_)));
 }
 
 fn missing_executable() {

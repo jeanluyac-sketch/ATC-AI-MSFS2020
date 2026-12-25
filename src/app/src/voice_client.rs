@@ -224,9 +224,13 @@ impl VoiceClient {
         });
     }
 
-    /// First loss: restart and send the unanswered requests again. Second: give up.
+    /// First loss: restart and send the unanswered requests again. Second: give up. With nothing
+    /// unanswered the next request starts it again.
     fn lost(&mut self, why: &str) {
         self.process = None;
+        if self.pending.is_empty() {
+            return;
+        }
         if !self.restarted {
             self.restarted = true;
             if let Ok(p) = self.spawn() {

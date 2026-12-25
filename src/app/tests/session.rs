@@ -581,57 +581,146 @@ fn passes(b: &mut Bench, real_s: f64) -> f64 {
     b.s.now() - before
 }
 
+/// What the button of the next step in the window sends; false with nothing to do.
+fn next_step(b: &mut Bench) -> bool {
+    let m = b.s.model();
+    let com = m.transmitter.unwrap();
+    let radio = m.radios.iter().find(|r| r.index == com).unwrap();
+    let squawk = m.assigned_squawk;
+    if let Some(p) = m.proposals.first() {
+        b.s.command(UiCommand::Approve(p.id));
+    } else if let Some(c) = m.cues.iter().find(|c| c.primary) {
+        b.radio(&c.say);
+    } else if let Some(code) = squawk
+        && squawk != m.aircraft.unwrap().squawk
+    {
+        b.s.command(UiCommand::SetSquawk(code));
+    } else if let Some(s) = m.expected.filter(|s| s.freq != radio.active) {
+        b.s.command(UiCommand::Tune {
+            com,
+            hz: s.freq,
+            active: true,
+        });
+    } else {
+        return false;
+    }
+    true
+}
+
 #[test]
 fn the_fast_clock_waits_for_the_person() {
     let mut b = fast(Deps::default(), Settings::default());
-    assert!(!b.s.model().clock_held);
-    assert!(passes(&mut b, 2.0) > 38.0);
+    // It is up to the person to ask for the clearance, and nobody hurries.
+    assert!(passes(&mut b, 60.0) < 61.0);
+    assert!(b.s.model().clock_held);
 
-    b.s.command(UiCommand::Typing(true));
-    assert!(passes(&mut b, 2.0) < 3.0);
-    let m = b.s.model();
-    assert!(m.clock_held && m.time_scale == 20.0);
-    b.s.command(UiCommand::Typing(false));
-    assert!(passes(&mut b, 2.0) > 38.0);
-
-    // An instruction to read back holds it, and while the person writes nobody insists.
+    // Two answers: the clearance, and the change of frequency. Writing, nobody insists.
     ask(&mut b);
     b.run(1.0);
-    assert!(b.s.model().clock_held);
     b.s.command(UiCommand::Typing(true));
     b.run(1.0);
     let said = b.lines().len();
     b.run(90.0);
     assert_eq!(b.lines().len(), said, "{}", b.text());
     b.s.command(UiCommand::Typing(false));
-    // The clearance, and then the change of frequency.
+
+    // What the copilot proposes waits for the answer too.
+    b.s.command(UiCommand::SetPmLevel(2));
     for _ in 0..2 {
         ask(&mut b);
         b.run(1.0);
     }
-    assert!(!b.s.model().clock_held, "{}", b.text());
-
-    // What the copilot proposes waits for the answer too.
-    b.s.command(UiCommand::SetPmLevel(2));
-    b.run(5.0);
-    let m = b.s.model();
-    assert!(m.clock_held && !m.proposals.is_empty(), "{:?}", m.proposals);
-    for p in m.proposals {
-        b.s.command(UiCommand::Approve(p.id));
-    }
-    assert!(!b.s.model().clock_held, "{}", b.text());
+    b.until(10.0, |b| !b.s.model().proposals.is_empty());
+    assert!(b.s.model().clock_held);
     b.s.command(UiCommand::SetPmLevel(1));
+
+    let mut left = 30;
+    while b.s.model().clock_held {
+        assert!(left > 0 && next_step(&mut b), "{}", b.text());
+        b.run(3.0);
+        left -= 1;
+    }
+    assert!(passes(&mut b, 1.0) > 15.0, "{}", b.text());
 
     // Saying a ready answer leaves what is half written in the field.
     b.s.command(UiCommand::Typing(true));
     b.radio("say again");
     assert!(passes(&mut b, 2.0) < 3.0);
-    b.s.command(UiCommand::Typing(false));
+    let m = b.s.model();
+    assert!(m.clock_held && m.time_scale == 20.0);
 
     // With the copilot doing everything there is nobody to wait for.
     b.s.command(UiCommand::SetPmLevel(3));
-    b.s.command(UiCommand::Typing(true));
     assert!(passes(&mut b, 2.0) > 38.0);
+}
+
+#[test]
+fn a_slow_person_is_not_lost_at_a_fast_pace() {
+    for level in 0..3 {
+        let mut b = fast(Deps::default(), Settings::default());
+        b.s.command(UiCommand::SetPmLevel(level));
+        b.s.command(UiCommand::SetTimeScale(15.0));
+        let mut real_s = 0.0;
+        while b.s.parked_at().is_none() {
+            assert!(real_s < 1500.0, "never parked\n{}", b.text());
+            b.run(0.5);
+            real_s += 0.5;
+            if b.s.model().clock_held {
+                // Reading and finding the button.
+                b.run(8.0);
+                real_s += 8.0;
+                next_step(&mut b);
+            }
+        }
+        assert_eq!(b.s.parked_at().as_deref(), Some("ZZBB"));
+        assert!(!b.has("Perdemos contato"), "{}", b.text());
+        assert!(b.s.now() > 1.5 * real_s, "{real_s}");
+        assert!(!b.s.model().clock_held);
+    }
+}
+
+#[test]
+fn a_computer_that_slept_goes_on_from_where_it_was() {
+    let mut b = Bench::demo(0, Deps::default(), Settings::default());
+    b.s.command(UiCommand::SetTimeScale(60.0));
+    b.run(20.0);
+    let (now, before) = (b.s.now(), b.s.model().aircraft.unwrap());
+    b.sleep(3.0 * 3600.0);
+    b.run(0.05);
+    assert!(b.s.now() - now < 4.0);
+    let after = b.s.model().aircraft.unwrap();
+    assert!((after.alt_ft - before.alt_ft).abs() < 500.0);
+    let from = b.s.now();
+    b.run(1.0);
+    assert!((b.s.now() - from - 60.0).abs() < 1.0);
+    b.until(120.0, |b| b.s.parked_at().is_some());
+    assert_eq!(b.s.parked_at().as_deref(), Some("ZZBB"));
+}
+
+#[test]
+fn flying_again_leaves_nothing_of_the_last_flight() {
+    // Without a folder the audit stays in memory.
+    let mut b = Bench::demo(0, Deps::default(), Settings::default());
+    b.run(1.0);
+    let first = b.s.model();
+    b.s.command(UiCommand::SetTimeScale(60.0));
+    b.until(200.0, |b| b.s.parked_at().is_some());
+    let end = b.s.model();
+    assert!(!end.strips.is_empty() && end.assigned_squawk.is_some());
+
+    b.s.command(UiCommand::StartDemo);
+    b.run(1.0);
+    let m = b.s.model();
+    assert!(m.strips.is_empty() && m.proposals.is_empty() && m.assigned_squawk.is_none());
+    assert_eq!(m.log.len(), first.log.len(), "{:?}", m.log);
+    assert!(m.now < 2.0 && m.log.iter().all(|l| l.t <= m.now));
+    assert_eq!((m.time_scale, m.pm_level), (1.0, 3));
+    assert_eq!(m.airport.as_deref(), Some("ZZAA"));
+    assert_eq!(m.aircraft.unwrap().squawk, first.aircraft.unwrap().squawk);
+    b.s.command(UiCommand::SetTimeScale(60.0));
+    b.until(200.0, |b| b.s.parked_at().is_some());
+    // Another seed.
+    assert_ne!(b.s.model().assigned_squawk, end.assigned_squawk);
 }
 
 #[test]
@@ -733,8 +822,28 @@ fn a_missing_microphone_is_told_once() {
 
 #[test]
 fn a_missing_simconnect_is_explained_step_by_step() {
-    let why = atc_app::session::explain("SimConnect.dll não encontrada: x");
+    let (short, steps) = atc_app::session::explain("SimConnect.dll não encontrada: x");
+    // The window looks for these words.
+    assert!(short.starts_with("Falta a SimConnect.dll") && short.lines().count() == 2);
+    let why = format!("{short} {steps}");
     for part in ["gratuita", "docs.flightsimulator.com", "README", "1)", "3)"] {
         assert!(why.contains(part), "{part}");
+    }
+}
+
+#[test]
+fn msfs_can_be_opened_again_after_a_flight() {
+    let folder = Folder::new("again");
+    let settings = Settings {
+        simconnect_path: Some(fake_simconnect(&folder.0).to_string_lossy().into()),
+        ..Settings::default()
+    };
+    let mut b = Bench::new(Session::idle(Deps::default(), settings));
+    for _ in 0..3 {
+        b.s.command(UiCommand::UseMsfs);
+        b.run(5.0);
+        let m = b.s.model();
+        assert!(matches!(m.conn, Conn::Connected { .. }), "{:?}", m.conn);
+        assert!(m.now < 6.0 && m.strips.is_empty());
     }
 }

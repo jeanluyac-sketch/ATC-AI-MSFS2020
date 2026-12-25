@@ -77,6 +77,11 @@ impl Bench {
         }
     }
 
+    /// The computer sleeps: the next step comes much later.
+    pub fn sleep(&mut self, seconds: f64) {
+        self.ticks += (seconds / TICK).round() as u64;
+    }
+
     pub fn until(&mut self, limit_s: f64, done: impl Fn(&Self) -> bool) {
         for _ in 0..(limit_s / TICK) as u32 {
             if done(self) {

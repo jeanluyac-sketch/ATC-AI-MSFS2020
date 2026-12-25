@@ -53,7 +53,7 @@ pub fn fly(o: &Options, data: Option<&Path>) -> Result<(), String> {
     }
     s.command(UiCommand::SetTimeScale(60.0));
     let (mut t, mut seen) = (0.0, 0);
-    let mut waiting: Option<Instant> = None;
+    let (mut waiting, mut last) = (0.0, Instant::now());
     while s.parked_at().is_none() && s.now() < LIMIT_S {
         s.step(t);
         let (all, lines) = s.lines_since(seen);
@@ -61,13 +61,18 @@ pub fn fly(o: &Options, data: Option<&Path>) -> Result<(), String> {
             say(&line(l))?;
         }
         seen = all;
+        let passed = std::mem::replace(&mut last, Instant::now()).elapsed();
         if s.relaying() {
-            if waiting.get_or_insert_with(Instant::now).elapsed() > VOICE_WAIT {
+            // The real clock, for the voice alone. A jump is a computer that slept.
+            let passed = passed.as_secs_f64().min(1.0);
+            t += passed;
+            waiting += passed;
+            if waiting > VOICE_WAIT.as_secs_f64() {
                 return Err("A voz parou de responder.".into());
             }
             sleep(Duration::from_millis(5));
         } else {
-            waiting = None;
+            waiting = 0.0;
             // Short steps with the voice, so that one sentence is dealt with at a time.
             t += if o.voice_loop { 0.05 } else { 0.5 };
         }

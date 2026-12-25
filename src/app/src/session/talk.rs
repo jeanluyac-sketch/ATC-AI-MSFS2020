@@ -73,6 +73,8 @@ pub(super) struct Talk {
     playing: Option<Station>,
     told_fast: bool,
     told_broken: bool,
+    /// The voice was started again by hand and did not speak since.
+    retried: bool,
     /// The microphone gave a problem, already told, in this press of the button.
     mic_failed: bool,
     /// An instruction was waiting for its readback at the last look.
@@ -148,6 +150,11 @@ impl Session {
         let Some(v) = &mut self.deps.voice else {
             return self.notify("O programa de voz não está disponível.");
         };
+        // The files are there and only the program failed: starting it again is enough, once.
+        let failed = matches!(v.status(), VoiceStatus::Unavailable(_));
+        if failed && v.installed(lang) && !std::mem::replace(&mut self.talk.retried, true) {
+            return self.retry_voice();
+        }
         match v.install(lang) {
             Ok(()) => self.talk.downloading = Some(0),
             Err(why) => self.notify(&why),
@@ -355,7 +362,9 @@ impl Session {
 
     fn tell_broken(&mut self) {
         if !std::mem::replace(&mut self.talk.told_broken, true) {
-            self.notify("A voz falhou. O voo continua por texto.");
+            self.notify(
+                "A voz falhou. O voo continua por texto. Para ligar a voz de novo, abra Configurações.",
+            );
         }
     }
 
@@ -587,6 +596,7 @@ impl Session {
             volume: self.settings.volume,
         };
         self.talk.ready = Some((clip, speech.station));
+        self.talk.retried = false;
     }
 
     /// From now on what the crew says is synthesised, recognised, and only then transmitted.

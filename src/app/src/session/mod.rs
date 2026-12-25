@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use atc_airport::{Airport, Airports};
-use atc_contracts::atc::{Lang, LogLine, Origin, Profile, Speaker};
+use atc_contracts::atc::{Lang, LogLine, Origin, Profile, Speaker, Station};
 use atc_contracts::guard::{AuditRecord, Guard};
 use atc_contracts::raw::RawAirport;
 use atc_contracts::sim::{AircraftState, FlightPlan, Hz, Radios, SimEvent, SimLink, TrafficTarget};
@@ -35,8 +35,9 @@ pub use talk::Heard;
 /// Simulated seconds per engine step: the simulators give about five samples per second.
 const STEP_S: f64 = 0.2;
 const MAX_STEP_S: f64 = 0.25;
-/// After a longer pause of the computer the rest is skipped. Real seconds.
-const MAX_GAP_S: f64 = 10.0;
+/// A longer pause between two steps is a computer that slept: the flight goes on from where it was.
+/// Real seconds.
+const MAX_GAP_S: f64 = 5.0;
 const MAX_LOG: usize = 200;
 /// Alerts that stay while the data folder cannot be written.
 const ONLY_LISTENING: &str = "Só ouvindo: não consigo gravar o registro de segurança na pasta de \
@@ -146,7 +147,13 @@ pub struct Session {
     bridge: DemoBridge,
     seed: u64,
     scale: f64,
+    /// Real clock of the session, without the time the computer slept.
     real: Option<f64>,
+    slept: f64,
+    /// Session time when this flight started: the window and the conversation count from it.
+    began: f64,
+    /// The next demonstration takes the next seed.
+    flown: bool,
     /// The window has something written that was not sent.
     typing: bool,
     /// Simulated seconds not stepped yet.
@@ -216,6 +223,9 @@ impl Session {
             seed: 0,
             scale: 1.0,
             real: None,
+            slept: 0.0,
+            began: 0.0,
+            flown: false,
             typing: false,
             owed: 0.0,
             for_pm: vec![],
@@ -261,8 +271,20 @@ impl Session {
             ai.cancel();
         }
         self.silence();
+        if matches!(self.link, Link::None) {
+            // What was said on the start screen, such as a problem with the files, still counts.
+            self.log.iter_mut().for_each(|l| l.t = 0.0);
+        } else {
+            self.log.clear();
+            self.alerts.clear();
+            self.trail.clear();
+        }
+        self.began = self.scene.now;
         self.link = link;
-        self.conn = Conn::Connecting;
+        self.conn = match self.link {
+            Link::None => Conn::Idle,
+            _ => Conn::Connecting,
+        };
         self.scene = Scene::new(self.scene.now);
         self.profile = self.settings.profile;
         self.engine = Engine::new(EngineConfig {
@@ -286,7 +308,7 @@ impl Session {
         *self.map.borrow_mut() = None;
         let demo = self.is_demo();
         self.keep_history();
-        if !demo && !self.audits() {
+        if matches!(self.link, Link::Sim(_)) && !self.audits() {
             self.notify(ONLY_LISTENING);
         }
         self.set_level(if demo { 3 } else { self.settings.pm_level });
@@ -310,6 +332,9 @@ impl Session {
     }
 
     fn start_demo(&mut self) {
+        if std::mem::replace(&mut self.flown, true) {
+            self.seed = self.seed.wrapping_add(1);
+        }
         self.begin(Link::Demo(Box::new(DemoSim::new(self.seed))));
         self.notify(
             "Demonstração: o copiloto faz tudo sozinho. Para falar você mesmo no rádio, mude o \
@@ -321,7 +346,13 @@ impl Session {
         let path = self.settings.simconnect_path.as_ref().map(PathBuf::from);
         match MsfsLink::open(path.as_deref()) {
             Ok(link) => self.begin(Link::Sim(Box::new(link))),
-            Err(why) => self.notify_for(&explain(&why), WARNING_S),
+            Err(why) => {
+                let (short, steps) = explain(&why);
+                self.notify_for(&short, WARNING_S);
+                if !steps.is_empty() {
+                    self.write(Speaker::System, None, steps);
+                }
+            }
         }
     }
 
@@ -357,14 +388,23 @@ impl Session {
         (self.logged, &self.log[from..])
     }
 
-    /// Advances to `real_now`, in real seconds, on a clock that never goes back.
+    /// Advances to `real_now`, in real seconds, on a clock that never goes back. A jump of more than
+    /// a few seconds is taken as a computer that slept, for the voice and the warnings too.
     pub fn step(&mut self, real_now: f64) {
         if !real_now.is_finite() {
             return;
         }
-        let last = self.real.replace(real_now).unwrap_or(real_now);
+        let mut real_now = real_now - self.slept;
+        let last = self.real.unwrap_or(real_now);
+        if real_now - last > MAX_GAP_S {
+            self.slept += real_now - last;
+            real_now = last;
+        }
+        self.real = Some(real_now);
         self.poll_outside();
-        self.owed += (real_now - last).clamp(0.0, MAX_GAP_S) * self.pace();
+        if !self.relaying() {
+            self.owed += (real_now - last).max(0.0) * self.pace();
+        }
         // A hair less, so that sums of 0.05 count as whole steps.
         while self.owed >= STEP_S - 1e-9 && !self.relaying() {
             let dt = self.owed.min(MAX_STEP_S);
@@ -389,17 +429,37 @@ impl Session {
         }
     }
 
-    /// A person flying faster than real time has to listen, read back, answer the copilot, talk or write.
+    /// At a faster pace the few real seconds left would not be enough for a person.
     pub(crate) fn clock_held(&self) -> bool {
         self.scale > 1.0
             && self.is_demo()
             && !self.crew()
             && !self.guard.stopped()
             && self.talk.relay.is_none()
-            && (self.typing
-                || self.busy()
-                || !self.proposals.is_empty()
-                || self.engine.view().pending.is_some())
+            && (self.typing || self.busy() || self.person_is_next())
+    }
+
+    /// The flight waits for the pilot to answer, tune, set the transponder or call.
+    fn person_is_next(&self) -> bool {
+        let Some(w) = self.scene.world() else {
+            return false;
+        };
+        let view = self.engine.view();
+        if view.ended {
+            return false;
+        }
+        let radios = &self.scene.radios;
+        let com = radios.transmitter.unwrap_or(1);
+        let tuned = |s: &Station| {
+            let mut coms = radios.com.iter();
+            coms.any(|r| r.index == com && r.active == s.freq)
+        };
+        let squawk = view.assigned.squawk;
+        !self.proposals.is_empty()
+            || view.pending.is_some()
+            || !view.expected.as_ref().is_none_or(tuned)
+            || squawk.is_some() && radios.squawk.is_some() && squawk != radios.squawk
+            || self.engine.cues(&w).iter().any(|c| c.primary)
     }
 
     /// Simulated seconds per real second now.
@@ -701,7 +761,7 @@ impl Session {
 
     fn write(&mut self, speaker: Speaker, freq: Option<Hz>, text: &str) {
         let line = LogLine {
-            t: self.scene.now,
+            t: self.scene.now - self.began,
             speaker,
             freq,
             text: text.into(),
@@ -717,16 +777,19 @@ impl Session {
     }
 }
 
-/// What to do about the piece of the simulator that is missing.
-pub fn explain(why: &str) -> String {
+/// Why there is no connection, and what to do step by step when a piece of the simulator is missing.
+/// The window knows that message by its first words.
+pub fn explain(why: &str) -> (String, &'static str) {
     if !why.contains("SimConnect.dll não encontrada") {
-        return format!("Não consegui usar o MSFS 2020: {why}.");
+        return (format!("Não consegui usar o MSFS 2020: {why}."), "");
     }
-    "Falta a SimConnect.dll, a peça da Microsoft que liga outros programas ao MSFS 2020. Ela é \
-     gratuita. 1) No jogo, abra Opções, Geral, Desenvolvedores e ligue o Modo de Desenvolvedor. \
-     2) No menu que aparece em cima, abra Help e baixe o SDK; depois instale. Ajuda oficial: \
-     docs.flightsimulator.com. 3) Copie a SimConnect.dll, da pasta SimConnect SDK\\lib do SDK, \
-     para a pasta do atc-ai.exe. O passo a passo está no arquivo README, em \"Como ligar ao MSFS \
-     2020\"."
-        .into()
+    let short = "Falta a SimConnect.dll, uma peça gratuita da Microsoft que liga outros programas \
+                 ao MSFS 2020.\nA demonstração funciona sem ela.";
+    let steps = "Para ter a SimConnect.dll: 1) No jogo, abra Opções, Geral, Desenvolvedores e ligue \
+                 o Modo de Desenvolvedor. 2) No menu que aparece em cima, abra Help e baixe o SDK; \
+                 depois instale. Ajuda oficial: docs.flightsimulator.com. 3) Copie a \
+                 SimConnect.dll, da pasta SimConnect SDK\\lib do SDK, para a pasta do \
+                 atc-ai.exe. O passo a passo está no arquivo README, em \"Como ligar ao MSFS \
+                 2020\".";
+    (short.into(), steps)
 }

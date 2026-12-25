@@ -5,7 +5,9 @@ use std::sync::Arc;
 use atc_airport::{Resolution, TaxiRoute};
 use atc_contracts::atc::Station;
 use atc_contracts::geo::{bearing_true, diff180, distance_nm, norm360};
-use atc_contracts::ui::{AircraftSummary, MapModel, MapOverlay, UiModel, UiRadio, UiStation};
+use atc_contracts::ui::{
+    AircraftSummary, MapModel, MapOverlay, Proposal, UiModel, UiRadio, UiStation,
+};
 use atc_engine::{PilotTx, TxFrom};
 use atc_phrase::station_name;
 
@@ -42,14 +44,14 @@ impl Session {
             log: self.log.clone(),
             map,
             overlay: self.overlay(view.route.as_ref()),
-            proposals: self.proposals.clone(),
+            proposals: self.shown_proposals(),
             alerts: self.shown_alerts(),
             voice: self.voice_status(),
             ai: self.ai_status(),
             pm_level: self.pm_level,
             stopped: self.guard.stopped(),
             plan: self.scene.plan.clone(),
-            now: self.scene.now,
+            now: self.scene.now - self.began,
             assigned_squawk: view.assigned.squawk,
             inputs: self.devices.inputs.clone(),
             outputs: self.devices.outputs.clone(),
@@ -62,6 +64,12 @@ impl Session {
             expected: view.expected.map(named),
             strips,
         }
+    }
+
+    fn shown_proposals(&self) -> Vec<Proposal> {
+        let mut all = self.proposals.clone();
+        all.iter_mut().for_each(|p| p.expires -= self.began);
+        all
     }
 
     fn shown_alerts(&self) -> Vec<String> {
