@@ -603,12 +603,30 @@ fn the_fast_clock_waits_for_the_person() {
     let said = b.lines().len();
     b.run(90.0);
     assert_eq!(b.lines().len(), said, "{}", b.text());
+    b.s.command(UiCommand::Typing(false));
     // The clearance, and then the change of frequency.
     for _ in 0..2 {
         ask(&mut b);
         b.run(1.0);
     }
     assert!(!b.s.model().clock_held, "{}", b.text());
+
+    // What the copilot proposes waits for the answer too.
+    b.s.command(UiCommand::SetPmLevel(2));
+    b.run(5.0);
+    let m = b.s.model();
+    assert!(m.clock_held && !m.proposals.is_empty(), "{:?}", m.proposals);
+    for p in m.proposals {
+        b.s.command(UiCommand::Approve(p.id));
+    }
+    assert!(!b.s.model().clock_held, "{}", b.text());
+    b.s.command(UiCommand::SetPmLevel(1));
+
+    // Saying a ready answer leaves what is half written in the field.
+    b.s.command(UiCommand::Typing(true));
+    b.radio("say again");
+    assert!(passes(&mut b, 2.0) < 3.0);
+    b.s.command(UiCommand::Typing(false));
 
     // With the copilot doing everything there is nobody to wait for.
     b.s.command(UiCommand::SetPmLevel(3));

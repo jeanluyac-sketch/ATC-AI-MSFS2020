@@ -82,7 +82,6 @@ impl Session {
                     PttKind::Radio => self.transmit(text, TxFrom::Pilot, false),
                     PttKind::Intercom => self.intercom(text),
                 }
-                self.typing = false;
             }
             UiCommand::Repeat => self.ask_repeat(),
             UiCommand::Tune { com, hz, active } => self.by_user(if active {

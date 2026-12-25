@@ -389,14 +389,17 @@ impl Session {
         }
     }
 
-    /// A person flying faster than real time has to listen, read back, talk or write.
+    /// A person flying faster than real time has to listen, read back, answer the copilot, talk or write.
     pub(crate) fn clock_held(&self) -> bool {
         self.scale > 1.0
             && self.is_demo()
             && !self.crew()
             && !self.guard.stopped()
             && self.talk.relay.is_none()
-            && (self.typing || self.busy() || self.engine.view().pending.is_some())
+            && (self.typing
+                || self.busy()
+                || !self.proposals.is_empty()
+                || self.engine.view().pending.is_some())
     }
 
     /// Simulated seconds per real second now.
