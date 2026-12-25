@@ -83,9 +83,20 @@ fn odd_values_and_names_are_refused() {
     let got = s.settings();
     assert_eq!(
         (got.pm_level, got.volume, got.voice_idle_s),
-        (3, 1.0, 10),
+        (1, 0.8, 90),
         "{got:?}"
     );
+    // Each one by the name it has on the screen.
+    let told = s.take_warnings();
+    assert_eq!(told.len(), 5, "{told:?}");
+    for name in ["Copiloto", "Tamanho do texto", "Volume", "Falar no rádio"] {
+        let quoted = format!("\"{name}\"");
+        assert_eq!(
+            told.iter().filter(|t| t.contains(&quoted)).count(),
+            1,
+            "{told:?}"
+        );
+    }
     assert_eq!(got.ptt_radio, Settings::default().ptt_radio);
     for icao in ["../x", "", "CON", "COM1", "a", "TOOLONGCODE"] {
         let mut raw = atc_airport::synthetic::alpha();

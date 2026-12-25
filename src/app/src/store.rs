@@ -101,14 +101,27 @@ impl Store {
         for (name, value) in read.into_iter().flatten() {
             let alone = Map::from_iter([(name.clone(), value.clone())]);
             if serde_json::from_value::<Settings>(alone.into()).is_err() {
-                self.warnings.push(
-                    "Uma das configurações gravadas não é conhecida e voltou ao padrão.".into(),
-                );
+                self.reset(&name);
             } else {
                 all.insert(name, value);
             }
         }
-        checked(serde_json::from_value(all.into()).unwrap_or(first))
+        let read = serde_json::from_value(all.into()).unwrap_or(first);
+        let good = checked(read.clone());
+        if let (Ok(Value::Object(read)), Ok(Value::Object(good))) =
+            (serde_json::to_value(&read), serde_json::to_value(&good))
+        {
+            let bad = read.iter().filter(|(name, v)| good.get(*name) != Some(v));
+            bad.for_each(|(name, _)| self.reset(name));
+        }
+        good
+    }
+
+    fn reset(&mut self, field: &str) {
+        self.warnings.push(format!(
+            "A configuração \"{}\" tinha um valor inválido e voltou ao padrão.",
+            on_screen(field)
+        ));
     }
 
     /// Fields written by a newer version stay in the file.
@@ -284,16 +297,50 @@ impl Store {
 }
 
 /// The file may have been edited by hand.
+/// The name the settings page gives to a field of the file.
+fn on_screen(field: &str) -> &str {
+    match field {
+        "profile" => "Idioma do rádio",
+        "pm_level" => "Copiloto",
+        "pm_reads_back" => "O copiloto coteja por mim",
+        "always_on_top" => "Manter sempre por cima das outras janelas",
+        "compact" => "Compacto",
+        "ui_scale" => "Tamanho do texto",
+        "ptt_radio" => "Falar no rádio",
+        "ptt_intercom" => "Falar com o copiloto",
+        "input_device" => "Microfone",
+        "output_device" => "Saída de som",
+        "volume" => "Volume",
+        "radio_effect" => "Som de rádio",
+        "ai_enabled" => "Usar IA para frases mais naturais",
+        "transition_alt_ft" => "Altitude de transição",
+        "simconnect_path" => "SimConnect.dll",
+        "save_history" => "Guardar a conversa dos voos neste computador",
+        // Not on the page.
+        "ai_model" => "Modelo da IA",
+        "voice_idle_s" => "Tempo até fechar a voz",
+        "window" => "Tamanho e posição da janela",
+        other => other,
+    }
+}
+
+/// Values out of range go back to the default.
 fn checked(mut s: Settings) -> Settings {
     let d = Settings::default();
-    let within = |v: f32, lo: f32, hi: f32, or: f32| {
-        if v.is_finite() { v.clamp(lo, hi) } else { or }
+    let within = |v: &mut f32, lo: f32, hi: f32, or: f32| {
+        if !(lo..=hi).contains(v) {
+            *v = or;
+        }
     };
-    s.pm_level = s.pm_level.min(3);
-    s.ui_scale = within(s.ui_scale, 0.5, 3.0, d.ui_scale);
-    s.volume = within(s.volume, 0.0, 1.0, d.volume);
-    s.radio_effect = within(s.radio_effect, 0.0, 1.0, d.radio_effect);
-    s.voice_idle_s = s.voice_idle_s.clamp(10, 3600);
+    if s.pm_level > 3 {
+        s.pm_level = d.pm_level;
+    }
+    within(&mut s.ui_scale, 0.5, 3.0, d.ui_scale);
+    within(&mut s.volume, 0.0, 1.0, d.volume);
+    within(&mut s.radio_effect, 0.0, 1.0, d.radio_effect);
+    if !(10..=3600).contains(&s.voice_idle_s) {
+        s.voice_idle_s = d.voice_idle_s;
+    }
     // Left and right mouse buttons would talk at every click.
     for (b, or) in [
         (&mut s.ptt_radio, d.ptt_radio),
