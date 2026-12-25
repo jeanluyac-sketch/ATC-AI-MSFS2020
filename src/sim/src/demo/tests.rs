@@ -481,6 +481,35 @@ fn approach_without_landing_clearance_goes_around_at_200_ft() {
 }
 
 #[test]
+fn a_go_around_climbs_from_anywhere_on_the_approach() {
+    // From before the glide path to a few feet above the runway.
+    for agl in [
+        2900.0, 2000.0, 1400.0, 700.0, 300.0, 190.0, 100.0, 40.0, 10.0, 3.0,
+    ] {
+        let (mut f, _) = Flight::on_final(0);
+        f.sim.obey(Order::Land);
+        f.until("height", 600.0, |f| f.ac.alt_agl_ft <= agl);
+        assert!(!f.ac.on_ground, "{agl} ft");
+        let from = f.ac.alt_msl_ft;
+        f.sim.obey(Order::GoAround { alt_ft: 6000.0 });
+        f.run(15.0);
+        assert!(
+            !f.ac.on_ground && f.ac.vs_fpm > 1000.0,
+            "{agl} ft: {:?}",
+            f.ac
+        );
+        f.run(45.0);
+        assert!(f.ac.alt_msl_ft > from + 1000.0, "{agl} ft: {:?}", f.ac);
+        f.run(180.0);
+        assert!(
+            (f.ac.alt_msl_ft - 6000.0).abs() < 10.0,
+            "{agl} ft: {:?}",
+            f.ac
+        );
+    }
+}
+
+#[test]
 fn ordered_go_around_climbs_to_the_given_altitude() {
     let (mut f, _) = Flight::on_final(0);
     f.sim.obey(Order::Land);
