@@ -8,7 +8,7 @@ use atc_contracts::geo::{LatLon, Xy, norm360, offset};
 use atc_contracts::guard::SimCommand;
 use atc_contracts::sim::{FlightRules, SimLink, TrafficTarget};
 use atc_contracts::ui::{ItemCheck, StripState};
-use atc_engine::{Alert, EngineConfig, Output, PilotTx, PmAct, SilentReason, TxFrom};
+use atc_engine::{Alert, EngineConfig, Output, PilotTx, PmAct, SilentReason, TxFrom, World};
 use atc_phrase::{Intent, PmOrder};
 use atc_sim::demo::{DemoOrder, Fault};
 use common::{Bench, alerts, said};
@@ -900,4 +900,244 @@ fn without_a_centre_the_route_is_silent_and_approach_takes_over() {
     b.run_until(3500.0, |b| b.engine.view().ended);
     let at = b.airports.containing(b.world().ac.pos).unwrap();
     assert_eq!(at.icao, "ZZBB", "{}", b.text());
+}
+
+// --- the life of a runway clearance -----------------------------------------------------------
+
+fn cleared_for_takeoff() -> Bench {
+    let mut b = at_the_hold();
+    let outs = b.say_cue("Pronto para decolar");
+    assert_eq!(said(&outs), ["Takeoff"], "{}", b.text());
+    b
+}
+
+fn words(outs: &[Output], name: &str) -> String {
+    let find = |o: &Output| match o {
+        Output::Say {
+            action, rendered, ..
+        } if action.name() == name => Some(rendered.written.clone()),
+        _ => None,
+    };
+    outs.iter().find_map(find).unwrap_or_default()
+}
+
+fn incursion(outs: &[Output]) -> bool {
+    alerts(outs)
+        .iter()
+        .any(|a| matches!(a, Alert::Incursion { .. }))
+}
+
+#[test]
+fn a_blocked_runway_stops_the_takeoff_before_and_during_the_roll() {
+    let blocked = || Fault::RunwayBlocked(Some(("ZZAA".into(), "27".into())));
+    let mut b = cleared_for_takeoff();
+    b.obeys = false;
+    b.say_cue("Cotejar");
+    b.sim.inject(blocked());
+    let outs = b.run(2.0);
+    assert_eq!(
+        words(&outs, "HoldPosition"),
+        "ZZ-DMO, hold position, cancel takeoff, I say again, cancel takeoff, traffic on the runway"
+    );
+    b.say_cue("Cotejar");
+    assert!(said(&b.run(60.0)).is_empty(), "{}", b.text());
+    // Free again: cleared anew, without another request.
+    b.sim.inject(Fault::RunwayBlocked(None));
+    assert_eq!(said(&b.run(10.0)), ["Takeoff"], "{}", b.text());
+
+    let mut b = cleared_for_takeoff();
+    b.say_cue("Cotejar");
+    b.run_until(120.0, |b| b.phase() == Phase::TakeoffRoll);
+    b.sim.inject(blocked());
+    let outs = b.run(2.0);
+    assert_eq!(
+        words(&outs, "HoldPosition"),
+        "ZZ-DMO, stop immediately, I say again, stop immediately, traffic on the runway"
+    );
+    assert!(!incursion(&b.run(60.0)), "{}", b.text());
+}
+
+#[test]
+fn a_wind_change_cancels_the_takeoff_and_sends_the_aircraft_to_the_other_end() {
+    let mut b = cleared_for_takeoff();
+    b.obeys = false;
+    b.say_cue("Cotejar");
+    b.wind = Some((20.0, 90.0));
+    let outs = b.run_until(1200.0, |b| b.phase() != Phase::HoldingShort);
+    assert_eq!(b.phase(), Phase::TaxiOut, "{}", b.text());
+    assert!(
+        words(&outs, "HoldPosition").contains("cancel takeoff, runway change"),
+        "{}",
+        b.text()
+    );
+    b.say_cue("Cotejar");
+    let outs = b.run(14.0);
+    assert_eq!(said(&outs), ["Handoff"], "{}", b.text());
+    b.say_cue("Cotejar");
+    b.tune_role("ZZAA", Role::Ground);
+    b.run(1.0);
+    let outs = b.pilot("Aurora Ground, ZZ-DMO, request taxi");
+    assert!(words(&outs, "Taxi").contains("runway 09"), "{}", b.text());
+}
+
+#[test]
+fn lining_up_on_another_runway_ends_the_clearance() {
+    let mut b = cleared_for_takeoff();
+    b.obeys = false;
+    b.say_cue("Cotejar");
+    let a = b.airports.get("ZZAA").unwrap();
+    let end = a.end("04").unwrap().end;
+    let start = a.frame.to_latlon(end.threshold);
+    let along = |nm| offset(start, end.heading_true, nm);
+    b.order(DemoOrder::Taxi(vec![
+        b.world().ac.pos,
+        along(0.05),
+        along(0.3),
+    ]));
+    let outs = b.run_until(600.0, |b| b.phase() == Phase::LinedUp);
+    let mut all = outs;
+    all.extend(b.run(5.0));
+    assert!(incursion(&all), "{}", b.text());
+    assert!(
+        words(&all, "HoldPosition").contains("wrong runway"),
+        "{}",
+        b.text()
+    );
+    let outs = b.pilot("Aurora Tower, ZZ-DMO, ready for departure, runway 04");
+    assert_eq!(said(&outs), ["HoldPosition"], "{}", b.text());
+}
+
+#[test]
+fn a_touch_and_go_is_one_clearance_for_landing_and_leaving() {
+    let mut b = vfr();
+    b.tune_role("ZZAA", Role::Ground);
+    b.say_cue("Pedir saída VFR");
+    b.say_cue("Cotejar");
+    b.run_until(900.0, |b| b.phase() == Phase::HoldingShort);
+    b.run(5.0);
+    b.say_cue("Cotejar");
+    b.tune_role("ZZAA", Role::Tower);
+    b.say_cue("Pronto para decolar");
+    b.say_cue("Cotejar");
+    b.run_until(200.0, |b| b.phase() == Phase::Pattern);
+    b.pilot("Aurora Tower, ZZ-DMO, request touch and go");
+    b.say_cue("Cotejar");
+    b.order(DemoOrder::Climb(1500.0));
+    b.order(DemoOrder::Approach {
+        icao: "ZZAA".into(),
+        runway: "27".into(),
+    });
+    b.run_until(1500.0, |b| {
+        matches!(pending(b), Some(Action::TouchAndGo { .. }))
+    });
+    b.say_cue("Cotejar");
+    let mut outs = b.run_until(400.0, |b| b.phase() == Phase::Landing);
+    // The demo cannot leave again before it stops, so the climb is made here.
+    let mut ac = b.world().ac.clone();
+    ac.on_ground = false;
+    ac.vs_fpm = 900.0;
+    let mut e = b.engine.clone();
+    let mut now = b.now;
+    for _ in 0..40 {
+        now += 0.5;
+        ac.alt_agl_ft += 7.5;
+        ac.alt_msl_ft += 7.5;
+        let w = World {
+            now,
+            ac: &ac,
+            ..b.world()
+        };
+        outs.extend(e.tick(&w));
+    }
+    assert_eq!(e.view().phase, Phase::InitialClimb, "{}", b.text());
+    assert!(!incursion(&outs), "{}", b.text());
+    // Used up: it does not come back.
+    let w = World {
+        now,
+        ac: &ac,
+        ..b.world()
+    };
+    let tx = PilotTx {
+        text: "Aurora Tower, ZZ-DMO, say again".into(),
+        from: TxFrom::Pilot,
+        com: 1,
+        low_confidence: false,
+    };
+    let plan = e.plan_turn(&w, &tx);
+    let outs = e.apply(&w, &plan, plan.default, None);
+    assert!(!said(&outs).is_empty());
+    assert!(!said(&outs).contains(&"TouchAndGo"), "{:?}", said(&outs));
+}
+
+#[test]
+fn an_aircraft_stopped_on_the_runway_is_told_once_to_leave_it() {
+    let mut b = inbound();
+    b.run_until(3000.0, |b| b.phase() == Phase::RunwayExit);
+    b.obeys = false;
+    b.order(DemoOrder::Hold);
+    let outs = b.run(90.0);
+    let told = said(&outs).iter().filter(|n| **n == "ExitRunway").count();
+    assert_eq!(told, 1, "{}", b.text());
+}
+
+#[test]
+fn leaving_the_taxi_route_brings_a_new_one() {
+    let mut b = Bench::new(0);
+    b.run_until(400.0, |b| b.phase() == Phase::TaxiOut);
+    b.run(20.0);
+    b.obeys = false;
+    let ac = b.world().ac;
+    let aside = offset(ac.pos, norm360(ac.hdg_true + 60.0), 0.3);
+    b.order(DemoOrder::Taxi(vec![ac.pos, aside]));
+    let outs = b.run_until(120.0, |b| {
+        matches!(pending(b), Some(Action::TaxiCorrection { .. }))
+    });
+    assert!(
+        alerts(&outs).contains(&&Alert::OffTaxiRoute),
+        "{}",
+        b.text()
+    );
+    let outs = b.run_until(60.0, |b| pending(b).is_none());
+    assert!(
+        outs.iter().any(|o| matches!(o, Output::Route(Some(_)))),
+        "{}",
+        b.text()
+    );
+}
+
+#[test]
+fn with_a_runway_missing_from_the_map_the_taxi_has_no_route() {
+    let mut b = manual();
+    let mut raw = synthetic::alpha();
+    let mut bad = raw.runways[0].clone();
+    bad.length_m = -1.0;
+    raw.runways.push(bad);
+    let airport = Airport::build(&raw, b.airports.convention());
+    assert!(airport.report.discarded_runways > 0);
+    let pos = b.world().ac.pos;
+    b.airports.insert(airport, pos);
+    b.tune_role("ZZAA", Role::Ground);
+    let outs = b.pilot("Aurora Ground, ZZ-DMO, request taxi");
+    assert_eq!(
+        words(&outs, "Taxi"),
+        "ZZ-DMO, Aurora Ground, taxi to holding point runway 27, at your discretion, QNH 1012"
+    );
+    let outs = b.say_cue("Cotejar");
+    assert!(alerts(&outs).contains(&&Alert::NoTaxiGuidance));
+}
+
+#[test]
+fn after_a_mayday_on_the_ground_only_a_new_request_moves_the_aircraft() {
+    let mut b = cleared_for_takeoff();
+    b.say_cue("Cotejar");
+    let outs = b.pilot("Mayday, mayday, mayday, Aurora Tower, ZZ-DMO, engine fire");
+    assert_eq!(
+        words(&outs, "AckEmergency"),
+        "ZZ-DMO, roger mayday, hold position, say assistance required"
+    );
+    b.obeys = false;
+    b.order(DemoOrder::Hold);
+    assert!(said(&b.run(60.0)).is_empty(), "{}", b.text());
+    let outs = b.pilot("Aurora Tower, ZZ-DMO, ready for departure, runway 27");
+    assert_eq!(said(&outs), ["Takeoff"], "{}", b.text());
 }

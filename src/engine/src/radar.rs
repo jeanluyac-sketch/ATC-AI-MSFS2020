@@ -1,7 +1,7 @@
 //! Departure, Center and Approach: a simplified radar service (doc 05 §§6.4, 7.8).
 
 use atc_airport::Airport;
-use atc_contracts::atc::{Action, Altimeter, Phase, Role, Side, Station, Zone};
+use atc_contracts::atc::{Action, Altimeter, Phase, Profile, Role, Side, Station, Zone};
 use atc_contracts::geo::{bearing_true, diff180, distance_nm, norm360, offset};
 use atc_contracts::sim::FlightRules;
 
@@ -15,6 +15,8 @@ const TERMINAL_NM: f64 = 40.0;
 const TERMINAL_TOP_FT: i32 = 10_000;
 /// Without an approach controller the Tower takes the arrival from here.
 const NO_APPROACH_NM: f64 = 15.0;
+/// Passing this far from the start of the final is good enough.
+const GATE_MISS_NM: f64 = 1.5;
 const VECTOR_EVERY_S: f64 = 20.0;
 /// Time to report established before being sent to the Tower.
 const REPORT_S: f64 = 15.0;
@@ -202,11 +204,19 @@ impl Engine {
 
     /// The altimeter setting, when it is not the one said last.
     pub(crate) fn new_altimeter(&self, w: &World, a: &Airport) -> Option<Altimeter> {
+        let faa = self.cfg.profile == Profile::FaaEn;
+        let same = |q: &Altimeter| {
+            let unit = |x: &Altimeter| if faa { x.inhg_x100 } else { x.hpa };
+            self.st
+                .qnh_told
+                .as_ref()
+                .is_some_and(|t| unit(t) == unit(q))
+        };
         self.altimeter(w)
-            .filter(|q| self.weather_valid(w, a) && self.st.qnh_told != Some(*q))
+            .filter(|q| self.weather_valid(w, a) && !same(q))
     }
 
-    /// Next heading towards the final course: the start of a 10 NM final, then a 30 degree cut.
+    /// Next heading towards the final course: the start of a 13 NM final, then a 30 degree cut.
     pub(crate) fn vector(&self, w: &World, a: &Airport, runway: &str) -> Option<Action> {
         if self.time(w) - self.st.vector_at < VECTOR_EVERY_S {
             return None;
@@ -215,19 +225,25 @@ impl Engine {
         let v = final_view(w, a, runway)?;
         let course = end.heading_true;
         let threshold = a.frame.to_latlon(end.threshold);
-        let gate = offset(threshold, norm360(course + 180.0), 11.0);
-        let track = if v.to_go_nm > 4.0 && v.aside_nm.abs() < 0.4 {
-            course
-        } else if v.to_go_nm > 5.0 && v.aside_nm.abs() < 2.5 && v.off_deg.abs() < 100.0 {
-            norm360(course - 30.0 * v.aside_nm.signum())
+        let gate = offset(threshold, norm360(course + 180.0), 13.0);
+        let (track, to_gate) = if v.to_go_nm > 4.0 && v.aside_nm.abs() < 0.4 {
+            (course, false)
+        } else if v.to_go_nm > 5.0 && v.aside_nm.abs() < 2.5 && v.off_deg.abs() < 130.0 {
+            (norm360(course - 30.0 * v.aside_nm.signum()), false)
         } else {
-            bearing_true(w.ac.pos, gate)
+            (bearing_true(w.ac.pos, gate), true)
         };
         // Wind drift as flown now.
         let drift = diff180(w.ac.hdg_true, w.ac.track_true);
         let mag = self.spoken_heading(w, norm360(track - drift));
         let now = self.st.assigned.heading_mag;
-        if now.is_some_and(|h| diff180(f64::from(h), f64::from(mag)).abs() < 8.0) {
+        let far = distance_nm(w.ac.pos, gate);
+        // Close enough to the gate, or to the course: no more words for a few degrees.
+        let fine = |h: u16| {
+            let off = diff180(f64::from(h), f64::from(mag)).abs();
+            off < 8.0 || (to_gate && off < 60.0 && far * off.to_radians().sin() < GATE_MISS_NM)
+        };
+        if now.is_some_and(fine) {
             return None;
         }
         let turn = diff180(w.ac.hdg_mag, f64::from(mag));

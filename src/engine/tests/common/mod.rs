@@ -25,6 +25,8 @@ pub struct Bench {
     simulated: Vec<TrafficTarget>,
     /// Added to the simulator's own traffic.
     pub extra: Vec<TrafficTarget>,
+    /// Wind over the simulated one: knots, true direction.
+    pub wind: Option<(f64, f64)>,
     pub connected: bool,
     pub now: f64,
     pub engine: Engine,
@@ -56,6 +58,7 @@ impl Bench {
             traffic: vec![],
             simulated: vec![],
             extra: vec![],
+            wind: None,
             connected: false,
             now: 0.0,
             engine,
@@ -120,6 +123,9 @@ impl Bench {
                 }
                 _ => {}
             }
+        }
+        if let (Some((kt, dir)), Some(ac)) = (self.wind, &mut self.ac) {
+            (ac.env.wind_kt, ac.env.wind_dir_true) = (Some(kt), Some(dir));
         }
         self.traffic.clone_from(&self.simulated);
         self.traffic.extend(self.extra.iter().cloned());

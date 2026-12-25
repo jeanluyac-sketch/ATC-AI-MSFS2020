@@ -429,7 +429,13 @@ impl Engine {
                 }
             }
             P::Approach if tower && self.rules(w) == FlightRules::Ifr && !st.approach_cleared => {
-                // After a missed approach. Without radar the Tower keeps the aircraft.
+                // After a missed approach, not on the way in. Without radar the Tower keeps the
+                // aircraft.
+                let arr = self.arr(w)?;
+                let view = final_view(w, arr, &self.landing_runway(w, arr)?)?;
+                if view.off_deg.abs() < 60.0 && view.to_go_nm > 0.0 {
+                    return None;
+                }
                 self.hand(w, s, Role::Approach)
                     .filter(|n| matches!(n, Next::Say(_)))
             }
