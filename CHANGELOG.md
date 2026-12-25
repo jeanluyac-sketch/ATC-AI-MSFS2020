@@ -12,7 +12,7 @@ Primeira versão que funciona: um voo inteiro, de portão a portão, na demonstr
 - Fraseologia OACI e FAA em inglês e DECEA em português; as duas últimas ainda sem conferência com os manuais.
 - Mapa do aeroporto, rotas de táxi só com vias existentes nos dados, avisos de desvio e de entrada indevida na pista.
 - Copiloto em níveis de 0 a 3 (o 3 funciona como o 2 com o MSFS) e botão PARAR.
-- Voz local em inglês e português, num programa separado que fecha sozinho quando não é usado; download conferido por SHA-256.
+- Voz local em inglês e português, num programa separado que fecha sozinho quando não é usado; o reconhecimento em português ainda está em correção; download conferido por SHA-256.
 - Botões de falar no teclado ou no joystick, e som de rádio ajustável.
 - Janela com fichas, mapa, rádios, frases sugeridas e modo compacto.
 - Simulador de demonstração com aeroportos fictícios; `--demo`, `--headless-demo` e `--memory`.

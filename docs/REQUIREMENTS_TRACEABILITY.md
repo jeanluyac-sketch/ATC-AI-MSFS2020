@@ -199,7 +199,7 @@ Requisito → módulo → teste, por faixa de IDs. Todo ID aparece uma vez. Mód
 
 | Requisitos | Módulo | Teste | Estado | Observação |
 |---|---|---|---|---|
-| AUD-001 a 007, 009, 010, 012, 018 a 021 | `app`, `voice` | `ptt.rs`, `speech_goes_in_and_out_through_the_voice` | Atendido | voz humana não testada (R-15) |
+| AUD-001 a 007, 009, 010, 012, 018 a 021 | `app`, `voice` | `ptt.rs`, `speech_goes_in_and_out_through_the_voice` | Atendido | voz humana não testada; português em correção (R-15) |
 | AUD-008, 022 | — | — | Não atendido | sem serviço de voz em nuvem |
 | AUD-011, 013 a 016 | — | — | Não atendido | sem ajuste de sensibilidade, detecção de voz ou ruído |
 | AUD-017 | `app` | — | Parcial | o texto ouvido aparece na conversa; não pede confirmação |

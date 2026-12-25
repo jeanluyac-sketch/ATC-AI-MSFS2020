@@ -13,7 +13,8 @@ Um controlador de tráfego aéreo (ATC) virtual e um copiloto para o **Microsoft
 | O quê | Situação |
 |---|---|
 | Voo de demonstração completo, com aeroportos inventados | **Funciona**, e é conferido por testes automáticos |
-| Voz (ouvir e falar), em inglês e português | Funciona nos testes, feitos com voz **sintética**. Falta testar com pessoas falando |
+| Voz em inglês | Funciona num voo inteiro com voz **sintética**; algumas falas precisam ser repetidas. Falta testar com pessoas falando |
+| Voz em português | **Em correção**: fala e entende a maior parte, mas o voo de teste por voz ainda não chegou ao fim. Por texto, funciona |
 | Ligação com o MSFS 2020 | Programada, mas **nunca testada com o simulador de verdade**: só com uma imitação dele |
 | Inteligência artificial (opcional) | Programada, mas **nunca chamada de verdade**: só com respostas gravadas |
 | Fraseologia dos Estados Unidos (FAA) e do Brasil (DECEA) | Existe, mas **não foi conferida** com os manuais oficiais vigentes |

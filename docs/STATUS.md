@@ -13,7 +13,8 @@ A Fase 0 (pesquisa e desenho) está concluída e integrada em `main`.
 | Afirmação | Situação |
 |---|---|
 | O voo de demonstração vai de portão a portão, nas três fraseologias | comprovado por testes automáticos |
-| O mesmo voo funciona com a tripulação falando e sendo ouvida pela voz sintética | comprovado na máquina de desenvolvimento (commit `00d03c1`), não no teste automático padrão |
+| O mesmo voo por voz sintética, em **inglês** (`--voice-loop`) | comprovado em 2026-12-25 no commit `1a535ac`: 35 falas, 28 entendidas de primeira, 5 depois de repetir, 2 nunca por inteiro; o voo chegou ao destino |
+| O mesmo voo por voz sintética, em **português** | **ainda não funciona**: no commit `7b42100`, 36 falas, 24 de primeira, 8 depois de repetir, 4 nunca. O voo parou na aproximação porque "Proa 140" foi ouvido como "Pro um quatro zero". A correção `c355c69` veio depois e falta repetir o teste |
 | Funciona com o MSFS 2020 | **não verificado**; só com uma imitação da `SimConnect.dll` (R-11) |
 | Entende uma pessoa falando | **não verificado** (R-15) |
 | A IA responde bem | **não verificado**; nenhuma chamada real foi feita (R-16) |
@@ -53,7 +54,7 @@ Uma linha por entregável, feito e commitado antes de ser dado como concluído. 
 | 7 | Voz: programa separado, download e autoteste | concluído | `72ad6c8`, `4a7e5b1` |
 | 8 | Janela | concluído | `45b5cec`, `99115fa` |
 | 9 | Programa principal: som, botões de falar, IA, gravação, sessão | concluído | `9de6a90`, `bda90e2` |
-| 10 | Voo completo por voz | concluído com voz sintética | `00d03c1`, `1a535ac` |
+| 10 | Voo completo por voz sintética | concluído em inglês; **em correção em português** | `00d03c1`, `1a535ac`, `c355c69` |
 | 11 | Documentação e empacotamento | concluído | ver `git log -- README.md docs tools` |
 | 12 | Medir memória e processador com o app completo; preencher o README | **a fazer** | — |
 | 13 | Rodada final: testes, clippy, fmt, release e pacote sobre o mesmo commit | **a fazer** | — |
@@ -77,6 +78,8 @@ Fora da v0.1 por decisão (doc 19 §1): injeção de tráfego, cartas, extraçã
 ## Testes
 
 Comandos em [COMPILAR.md](COMPILAR.md). Há testes por módulo, testes de aceitação escritos por outro agente, voo completo por sessão e testes com a imitação do SimConnect. Seis testes ficam fora da rodada padrão: cinco pedem as vozes instaladas e um pede internet.
+
+**Pendente:** a rodada completa sobre um único commit (tarefa 13). A tentativa de 2026-12-25 parou por falta de espaço em disco, sem chegar a executar os testes. O pacote foi gerado com sucesso a partir do commit `7b42100` (7,3 MB).
 
 A matriz requisito → módulo → teste está em [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md).
 
