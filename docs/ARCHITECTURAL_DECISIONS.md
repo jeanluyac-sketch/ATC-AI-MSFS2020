@@ -239,6 +239,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
   5. Modelos e biblioteca são baixados pelo usuário, do endereço oficial, com SHA-256 conferido. Nada disso entra no repositório.
 - **Justificativa:** o melhor acerto por MB nos dois idiomas; uma só biblioteca para tudo; memória ocupada só enquanto se fala.
 - **Consequências:** a primeira fala depois do silêncio espera a carga do modelo (~2 s, medido sob carga); o carregamento começa quando o botão de falar desce. O modelo de português **não pode ser usado comercialmente**; o alternativo livre medido (Whisper base) acerta bem menos. Voz humana real não foi testada: os áudios da medição são sintéticos.
+- **Emenda (2026-12-25), medido no processo pronto:** 183 MB com o reconhecimento carregado, 297 MB com reconhecimento e fala, 424 MB depois do primeiro uso, 0 depois de fechar. Carga de 2,5 a 6 s para ouvir e 1,6 a 3,2 s para falar, com a máquina ocupada, acima dos ~2 s previstos: o app aquece a voz ao iniciar a sessão, ao trocar de frequência e quando falta cotejar. O vocabulário do turno leva só nomes próprios (estações, fixos, procedimentos): com termos comuns, o reconhecedor cortava o indicativo. Download: 227 MB (inglês), 226 MB (português), 333 MB (os dois).
 
 ## ADR-0022 — Persistência da v0.1: arquivos JSON por aeroporto e por voo, sem SQLite
 
@@ -248,6 +249,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Decisão:** pastas separadas, uma por origem: `airports/<ICAO>.json` (só dado do simulador, escrito só pela leitura do Facilities), `settings.json` (usuário), `flights/*.jsonl` (histórico) e `audit.jsonl` (auditoria). Gravação atômica. Esquema diferente ou arquivo ilegível → o aeroporto é lido de novo do simulador; nunca se migra nem se conserta dado do simulador.
 - **Justificativa:** o volume cabe em arquivos pequenos; evita uma biblioteca em C e um cache de banco na memória; a separação física exigida pelos ADR-0001 e ADR-0002 continua, por pasta.
 - **Consequências:** não há consulta entre aeroportos além da lista de referências em memória. Nenhum desses arquivos vai para o repositório.
+- **Emenda (2026-12-25):** a raiz é `%LOCALAPPDATA%\ATC-AI`, por usuário e fora da pasta do programa, para o app funcionar também instalado em pasta sem permissão de escrita. As vozes ficam ao lado do executável quando dá para gravar lá; senão, em `voice`, na mesma raiz.
 
 ## ADR-0023 — v0.1 como fatia vertical, com simulador de demonstração embutido
 
