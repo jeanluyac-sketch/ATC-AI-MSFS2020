@@ -198,7 +198,10 @@ pub struct Strip {
 pub enum StripState {
     Pending,
     Done,
+    /// A new instruction of the same kind took its place.
     Superseded,
+    /// Ended without the right answer: never in force, unless it only informed.
+    Unconfirmed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
