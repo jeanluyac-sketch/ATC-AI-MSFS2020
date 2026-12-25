@@ -235,14 +235,17 @@ fn pause_ends_after_a_minute_and_a_bad_key_never_retries() {
 
 #[test]
 fn cancel_ends_the_wait_and_only_the_current_call() {
-    let (ai, _) = slow(
+    let (ai, sent) = slow(
         Duration::from_millis(1500),
         vec![picked(0, "x"), picked(0, "x")],
     );
     let start = Instant::now();
     thread::scope(|s| {
         let call = s.spawn(|| ai.choose(&turn(&accept)));
-        thread::sleep(Duration::from_millis(200));
+        // A busy computer takes long to start a thread.
+        while sent.requests.lock().unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
         ai.cancel();
         assert_eq!(call.join().unwrap(), Err(AiError::Cancelled));
     });
