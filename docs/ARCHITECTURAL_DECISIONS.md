@@ -250,6 +250,7 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** o volume cabe em arquivos pequenos; evita uma biblioteca em C e um cache de banco na memória; a separação física exigida pelos ADR-0001 e ADR-0002 continua, por pasta.
 - **Consequências:** não há consulta entre aeroportos além da lista de referências em memória. Nenhum desses arquivos vai para o repositório.
 - **Emenda (2026-12-25):** a raiz é `%LOCALAPPDATA%\ATC-AI`, por usuário e fora da pasta do programa, para o app funcionar também instalado em pasta sem permissão de escrita. As vozes ficam ao lado do executável quando dá para gravar lá; senão, em `voice`, na mesma raiz.
+- **Emenda 2 (2026-12-25):** a conversa do voo só é gravada em `flights` se o usuário ligar a opção (vem desligada), e há um botão que apaga as gravadas; a auditoria nunca leva a fala. No MSFS, sem auditoria gravável nenhum comando é enviado e o app só ouve; na demonstração, a auditoria passa para a memória. Um segundo app aberto grava em `audit-2.jsonl`. Cada janela aberta mantém um arquivo `<id>.aberto`: encontrado na abertura seguinte sem dono, ele revela um encerramento anormal, que vai para `falhas.log`. Nas configurações, um valor desconhecido zera só o próprio campo, e campos desconhecidos são preservados ao salvar.
 
 ## ADR-0023 — v0.1 como fatia vertical, com simulador de demonstração embutido
 
