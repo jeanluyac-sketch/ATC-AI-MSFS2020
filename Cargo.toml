@@ -45,3 +45,10 @@ lto = "thin"
 codegen-units = 4
 panic = "abort"
 strip = true
+
+# Full debug information of every crate takes several gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
