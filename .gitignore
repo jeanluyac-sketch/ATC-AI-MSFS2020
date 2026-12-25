@@ -94,3 +94,6 @@ models/
 target/
 # "secrets.*" acima é para credenciais; o módulo de código com esse nome é versionado.
 !src/**/secrets.rs
+
+# --- Pacote gerado por tools/package.ps1 ---
+dist/

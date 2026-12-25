@@ -1,0 +1,54 @@
+ATC AI para MSFS 2020 - versão {VERSAO}
+SOMENTE PARA SIMULAÇÃO. Nunca use em voo real.
+
+O QUE É
+  Um controlador de tráfego aéreo e um copiloto para o Microsoft Flight
+  Simulator 2020. Você fala ou escreve no rádio e ele responde.
+
+COMEÇAR (não precisa do simulador)
+  1. Extraia o zip inteiro para uma pasta sua, por exemplo em Documentos.
+     Deixe atc-ai.exe e atc-voice.exe juntos.
+  2. Abra atc-ai.exe e clique em "Voo de demonstração".
+     O programa não tem assinatura digital: o Windows pode mostrar um aviso.
+  3. A tripulação automática faz tudo sozinha. Para falar no lugar dela, vá em
+     Configurações, Copiloto, e escolha o nível 0, 1 ou 2.
+
+VOZ
+  Em Configurações há um botão para baixar as vozes (cerca de 230 MB para um
+  idioma). Sem elas, tudo funciona por texto.
+  O modelo que entende português não pode ter uso comercial.
+    Falar no rádio:          segure Ctrl direito, fale e solte
+    Falar com o copiloto:    segure Shift direito, fale e solte
+  As teclas podem ser trocadas em Configurações.
+  Não sabe o que dizer? A janela mostra a frase de cada momento. Clique nela
+  ou leia em voz alta.
+
+BOTÃO PARAR
+  Cala tudo e impede o programa de mexer nos rádios, até você clicar em
+  Retomar.
+
+LIGAR AO MSFS 2020 (NUNCA TESTADO COM O SIMULADOR REAL)
+  1. Pegue a SimConnect.dll do SDK gratuito do MSFS 2020, na pasta
+     "SimConnect SDK\lib", e copie-a para esta pasta. Ela é da Microsoft e não
+     pode vir neste pacote. A do MSFS 2024 não serve.
+  2. No jogo, desligue o controlador (ATC) do próprio MSFS e o copiloto
+     automático que fala no rádio.
+  3. Com um voo aberto, abra o Prompt de Comando nesta pasta e execute:
+       atc-ai --msfs-report
+     Ele só escuta; não mexe em nada.
+  4. Siga o arquivo ROTEIRO-MSFS.txt.
+
+PRIVACIDADE
+  Tudo fica no seu computador, na pasta %LOCALAPPDATA%\ATC-AI. O som da sua
+  voz não é gravado; a conversa dos últimos 50 voos fica guardada em texto.
+  A inteligência artificial é opcional e vem desligada. Se você a ligar, o
+  texto das falas e a situação do voo vão para a Anthropic, com a sua chave.
+
+OUTROS COMANDOS
+  atc-ai --help      todas as opções
+  atc-ai --memory    memória usada
+
+LICENÇAS
+  AVISOS-DE-TERCEIROS.txt         componentes usados e suas condições
+  LICENCAS-DEPENDENCIAS.txt       textos das licenças
+  A licença deste projeto ainda não foi definida pelo proprietário.
