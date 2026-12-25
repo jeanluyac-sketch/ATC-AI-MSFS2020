@@ -55,7 +55,7 @@ Especificação completa: `prompts/MASTER_PROMPT_ATC_MSFS2020_REVISADO.md`. Não
 - O agente principal (arquiteto-chefe) mantém a visão global, define o escopo de cada agente, revisa criticamente e integra.
 - Cada delegação tem: objetivo e escopo, contexto mínimo, requisitos relacionados, perguntas específicas, fontes, entregáveis e formato, interfaces a respeitar, fora de escopo, critérios de aceitação e incertezas a registrar.
 - Agentes especializados propõem; não alteram unilateralmente a arquitetura global nem contratos compartilhados. Dois agentes não editam os mesmos arquivos centrais ao mesmo tempo.
-- Divisão por modelo, preferência registrada pela Rebeca: **Opus 5.6 em esforço Extra** só planeja e revisa; **Opus 5.6 em esforço baixo** programa e corrige; **Sonnet 5.6 em esforço médio** testa e relata falhas, sem corrigir o código do produto. Sem agentes além do necessário.
+- Divisão por modelo, preferência registrada pela executora: **Opus 5.6 em esforço Extra** só planeja e revisa; **Opus 5.6 em esforço baixo** programa e corrige; **Sonnet 5.6 em esforço médio** testa e relata falhas, sem corrigir o código do produto. Sem agentes além do necessário.
 - **Checkpoints curtos e commitados**: um entregável por vez, com commit ao terminar cada um. Depois de uma interrupção por limite de uso, retome da fila em `docs/STATUS.md` sem pedir confirmação.
 - Vários agentes na mesma pasta: `git add` só dos seus caminhos e `git commit -- <caminhos>`; `cargo` com no máximo `-j 3`.
 
