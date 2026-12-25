@@ -9,14 +9,14 @@ mod talk;
 mod think;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use atc_airport::{Airport, Airports};
 use atc_contracts::atc::{Lang, LogLine, Origin, Profile, Speaker};
-use atc_contracts::guard::Guard;
+use atc_contracts::guard::{AuditRecord, Guard};
 use atc_contracts::raw::RawAirport;
 use atc_contracts::sim::{AircraftState, FlightPlan, Hz, Radios, SimEvent, SimLink, TrafficTarget};
 use atc_contracts::ui::{Conn, MapModel, MemoryUse, Proposal, PttBinding, PttKind, Settings};
@@ -38,6 +38,11 @@ const MAX_STEP_S: f64 = 0.25;
 /// After a longer pause of the computer the rest is skipped. Real seconds.
 const MAX_GAP_S: f64 = 10.0;
 const MAX_LOG: usize = 200;
+/// Alerts that stay while the data folder cannot be written.
+const ONLY_LISTENING: &str = "Só ouvindo: não consigo gravar o registro de segurança na pasta de \
+     dados, e sem ele nenhum comando vai para o avião. Mude você mesmo as frequências no painel.";
+const NOTHING_KEPT: &str = "Não consigo gravar na pasta de dados: a demonstração continua, mas nada \
+     fica guardado.";
 const ALERT_S: f64 = 15.0;
 /// What the simulator link has to say takes longer to read.
 const WARNING_S: f64 = 30.0;
@@ -136,10 +141,14 @@ pub struct Session {
     pm: Pm,
     pm_level: u8,
     guard: Guard,
+    /// Audit of a demonstration that cannot be written to the disk.
+    trail: VecDeque<AuditRecord>,
     bridge: DemoBridge,
     seed: u64,
     scale: f64,
     real: Option<f64>,
+    /// The window has something written that was not sent.
+    typing: bool,
     /// Simulated seconds not stepped yet.
     owed: f64,
     /// Outputs the PM, and the demo crew, have not seen yet.
@@ -202,10 +211,12 @@ impl Session {
             pm: Pm::new(),
             pm_level: settings.pm_level,
             guard: Guard::new(settings.pm_level),
+            trail: VecDeque::new(),
             bridge: DemoBridge::default(),
             seed: 0,
             scale: 1.0,
             real: None,
+            typing: false,
             owed: 0.0,
             for_pm: vec![],
             for_bridge: vec![],
@@ -274,11 +285,28 @@ impl Session {
         self.expects.clear();
         *self.map.borrow_mut() = None;
         let demo = self.is_demo();
-        if let Some(store) = &mut self.deps.store {
-            store.start_flight(demo);
+        self.keep_history();
+        if !demo && !self.audits() {
+            self.notify(ONLY_LISTENING);
         }
         self.set_level(if demo { 3 } else { self.settings.pm_level });
         self.retry_voice();
+    }
+
+    /// Whether a command can be written down before it goes out.
+    fn audits(&self) -> bool {
+        self.deps.store.as_ref().is_some_and(|s| s.audits())
+    }
+
+    /// Starts or stops writing the conversation, as the settings say.
+    fn keep_history(&mut self) {
+        let wanted = self.settings.save_history && !matches!(self.link, Link::None);
+        let demo = self.is_demo();
+        match &mut self.deps.store {
+            Some(store) if wanted => store.start_flight(demo),
+            Some(store) => store.end_flight(),
+            None => {}
+        }
     }
 
     fn start_demo(&mut self) {
@@ -293,7 +321,7 @@ impl Session {
         let path = self.settings.simconnect_path.as_ref().map(PathBuf::from);
         match MsfsLink::open(path.as_deref()) {
             Ok(link) => self.begin(Link::Sim(Box::new(link))),
-            Err(why) => self.notify(&format!("Não consegui usar o MSFS 2020: {why}.")),
+            Err(why) => self.notify_for(&explain(&why), WARNING_S),
         }
     }
 
@@ -336,13 +364,17 @@ impl Session {
         }
         let last = self.real.replace(real_now).unwrap_or(real_now);
         self.poll_outside();
-        self.owed += (real_now - last).clamp(0.0, MAX_GAP_S) * self.scale;
+        self.owed += (real_now - last).clamp(0.0, MAX_GAP_S) * self.pace();
         // A hair less, so that sums of 0.05 count as whole steps.
         while self.owed >= STEP_S - 1e-9 && !self.relaying() {
             let dt = self.owed.min(MAX_STEP_S);
             self.owed -= dt;
             self.scene.now += dt;
             self.step_flight();
+            if self.clock_held() {
+                // What was left of a fast step would run over the pilot's turn.
+                self.owed = self.owed.min(MAX_STEP_S);
+            }
         }
         self.pump_speech();
         self.alerts.retain(|a| a.1 > real_now);
@@ -355,6 +387,21 @@ impl Session {
                 voice_mb: pid.and_then(|p| memory::of(p).ok()).map(mb),
             };
         }
+    }
+
+    /// A person flying faster than real time has to listen, read back, talk or write.
+    pub(crate) fn clock_held(&self) -> bool {
+        self.scale > 1.0
+            && self.is_demo()
+            && !self.crew()
+            && !self.guard.stopped()
+            && self.talk.relay.is_none()
+            && (self.typing || self.busy() || self.engine.view().pending.is_some())
+    }
+
+    /// Simulated seconds per real second now.
+    fn pace(&self) -> f64 {
+        if self.clock_held() { 1.0 } else { self.scale }
     }
 
     /// Everything that runs on the real clock.
@@ -378,7 +425,7 @@ impl Session {
         self.want_airports();
         self.check_expected();
         self.expire_proposals();
-        if self.busy() {
+        if self.busy() || self.typing {
             // Nobody talks over the pilot, nor over a voice that is still sounding.
             self.engine.pilot_talking();
         }
@@ -620,7 +667,6 @@ impl Session {
         self.raws.insert(raw.icao.clone(), raw);
     }
 
-    /// Shown on top for a while and kept in the conversation.
     /// Station names of the data, "Aurora Tower", as the profile says them, "Torre Aurora".
     fn local(&self, text: &str) -> String {
         let mut out = text.to_string();
@@ -638,6 +684,7 @@ impl Session {
         out
     }
 
+    /// Shown on top for a while and kept in the conversation.
     fn notify(&mut self, text: &str) {
         self.notify_for(text, ALERT_S);
     }
@@ -665,4 +712,18 @@ impl Session {
         self.log.push(line);
         self.logged += 1;
     }
+}
+
+/// What to do about the piece of the simulator that is missing.
+pub fn explain(why: &str) -> String {
+    if !why.contains("SimConnect.dll não encontrada") {
+        return format!("Não consegui usar o MSFS 2020: {why}.");
+    }
+    "Falta a SimConnect.dll, a peça da Microsoft que liga outros programas ao MSFS 2020. Ela é \
+     gratuita. 1) No jogo, abra Opções, Geral, Desenvolvedores e ligue o Modo de Desenvolvedor. \
+     2) No menu que aparece em cima, abra Help e baixe o SDK; depois instale. Ajuda oficial: \
+     docs.flightsimulator.com. 3) Copie a SimConnect.dll, da pasta SimConnect SDK\\lib do SDK, \
+     para a pasta do atc-ai.exe. O passo a passo está no arquivo README, em \"Como ligar ao MSFS \
+     2020\"."
+        .into()
 }

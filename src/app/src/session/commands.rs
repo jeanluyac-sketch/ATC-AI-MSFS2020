@@ -1,5 +1,7 @@
 //! What the window asks for, and every write to the simulator, always through `Guard`.
 
+use std::collections::VecDeque;
+
 use atc_contracts::atc::{Origin, Speaker};
 use atc_contracts::guard::{
     ApprovedCommand, AuditRecord, CommandRequest, Decision, Deny, RequestedBy, SimCommand,
@@ -16,9 +18,27 @@ use crate::store::Store;
 /// The radios must show a new value within this time.
 const CONFIRM_S: f64 = 3.0;
 
-/// Written before the command goes out; a failure refuses it. Without a store there is no trail.
-fn audit(store: &mut Option<Store>) -> impl FnMut(&AuditRecord) -> bool + '_ {
-    |r| store.as_mut().is_none_or(|s| s.audit(r))
+/// Records kept in memory.
+const MAX_TRAIL: usize = 500;
+
+/// Written before the command goes out; a failure refuses it. The demonstration has no real
+/// aircraft, so there the memory is enough.
+fn audit<'a>(
+    store: &'a mut Option<Store>,
+    trail: &'a mut VecDeque<AuditRecord>,
+    link: &Link,
+) -> impl FnMut(&AuditRecord) -> bool + use<'a> {
+    let demo = matches!(link, Link::Demo(_));
+    move |r| {
+        if store.as_mut().is_some_and(|s| s.audit(r)) {
+            return true;
+        }
+        if demo {
+            trail.truncate(MAX_TRAIL - 1);
+            trail.push_front(r.clone());
+        }
+        demo
+    }
 }
 
 /// "121.900".
@@ -45,6 +65,16 @@ impl Session {
             }
             UiCommand::RefreshDevices => self.list_devices(),
             UiCommand::InstallVoice(lang) => self.install_voice(lang),
+            UiCommand::Typing(on) => self.typing = on,
+            UiCommand::ClearHistory => {
+                let done = self.deps.store.as_mut().is_none_or(|s| s.clear_history());
+                self.keep_history();
+                self.notify(if done {
+                    "Histórico de conversas apagado."
+                } else {
+                    "Não consegui apagar todo o histórico: há outro ATC AI aberto?"
+                });
+            }
             UiCommand::SendText { kind, text } => {
                 let text = text.trim();
                 match kind {
@@ -52,6 +82,7 @@ impl Session {
                     PttKind::Radio => self.transmit(text, TxFrom::Pilot, false),
                     PttKind::Intercom => self.intercom(text),
                 }
+                self.typing = false;
             }
             UiCommand::Repeat => self.ask_repeat(),
             UiCommand::Tune { com, hz, active } => self.by_user(if active {
@@ -121,7 +152,9 @@ impl Session {
         self.load_key();
     }
 
-    fn save_settings(&mut self, new: Settings) {
+    fn save_settings(&mut self, mut new: Settings) {
+        // The level comes in `SetPmLevel`; here it may be the one of a demonstration.
+        new.pm_level = self.settings.pm_level;
         let old = std::mem::replace(&mut self.settings, new.clone());
         let saved = self.deps.store.as_ref().map(|s| s.save_settings(&new));
         if let Some(Err(why)) = saved {
@@ -143,8 +176,8 @@ impl Session {
         if (old.ai_enabled, &old.ai_model) != (new.ai_enabled, &new.ai_model) {
             self.load_key();
         }
-        if old.pm_level != new.pm_level && self.pm_level != new.pm_level {
-            self.set_level(new.pm_level);
+        if old.save_history != new.save_history {
+            self.keep_history();
         }
         let speech = |s: &Settings| (s.profile, s.transition_alt_ft);
         if matches!(self.link, Link::None) {
@@ -171,14 +204,19 @@ impl Session {
     pub(super) fn set_level(&mut self, level: u8) {
         self.pm_level = level;
         self.proposals.clear();
-        self.guard
-            .set_pm_level(level, self.scene.now, &mut audit(&mut self.deps.store));
+        self.guard.set_pm_level(
+            level,
+            self.scene.now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
     }
 
     /// Everything in the same step: commands refused, silence, no AI and no proposal.
     fn stop(&mut self) {
-        self.guard
-            .stop(self.scene.now, &mut audit(&mut self.deps.store));
+        self.guard.stop(
+            self.scene.now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
         self.proposals.clear();
         self.expects.clear();
         self.silence();
@@ -196,9 +234,12 @@ impl Session {
             cmd,
         };
         let now = self.scene.now;
-        let decision = self
-            .guard
-            .request(req, &grounded, now, &mut audit(&mut self.deps.store));
+        let decision = self.guard.request(
+            req,
+            &grounded,
+            now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
         match decision {
             Decision::Approved(ok) => self.execute(&ok),
             Decision::Denied(why) => self.refused(why),
@@ -216,9 +257,12 @@ impl Session {
             cmd,
         };
         let now = self.scene.now;
-        let decision = self
-            .guard
-            .request(req, &grounded, now, &mut audit(&mut self.deps.store));
+        let decision = self.guard.request(
+            req,
+            &grounded,
+            now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
         // A refusal is in the audit; the PM proposes again later if it is still due.
         let Decision::NeedsConfirmation { id, expires } = decision else {
             return;
@@ -274,9 +318,12 @@ impl Session {
         };
         let grounded = self.engine.grounded(&w);
         let now = self.scene.now;
-        let decision = self
-            .guard
-            .confirm(id, &grounded, now, &mut audit(&mut self.deps.store));
+        let decision = self.guard.confirm(
+            id,
+            &grounded,
+            now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
         let waits = matches!(
             decision,
             Decision::Denied(Deny::RateLimited | Deny::SimPaused)
@@ -295,13 +342,19 @@ impl Session {
 
     pub(super) fn reject(&mut self, id: u64) {
         self.proposals.retain(|p| p.id != id);
-        self.guard
-            .reject(id, self.scene.now, &mut audit(&mut self.deps.store));
+        self.guard.reject(
+            id,
+            self.scene.now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
     }
 
     pub(super) fn expire_proposals(&mut self) {
         let now = self.scene.now;
-        let expired = self.guard.expire(now, &mut audit(&mut self.deps.store));
+        let expired = self.guard.expire(
+            now,
+            &mut audit(&mut self.deps.store, &mut self.trail, &self.link),
+        );
         for id in expired {
             if let Some(i) = self.proposals.iter().position(|p| p.id == id) {
                 let p = self.proposals.remove(i);

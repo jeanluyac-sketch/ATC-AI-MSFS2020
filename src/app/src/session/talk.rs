@@ -73,6 +73,8 @@ pub(super) struct Talk {
     playing: Option<Station>,
     told_fast: bool,
     told_broken: bool,
+    /// The microphone gave a problem, already told, in this press of the button.
+    mic_failed: bool,
     /// An instruction was waiting for its readback at the last look.
     owed: bool,
     pub(super) relay: Option<Relay>,
@@ -215,6 +217,7 @@ impl Session {
         }
         self.finish_thinking(None);
         self.talk.held = Some(kind);
+        self.talk.mic_failed = false;
         self.talk.playing = None;
         let lang = self.profile.lang();
         self.engine.pilot_talking();
@@ -249,7 +252,11 @@ impl Session {
                         self.captured_speech(kind, &pcm);
                     }
                 }
-                AudioEvent::Problem(why) => self.notify(&why),
+                AudioEvent::Problem(why) => {
+                    self.talk.mic_failed |=
+                        self.talk.held.is_some() || !self.talk.captures.is_empty();
+                    self.notify(&why);
+                }
                 AudioEvent::Finished => {}
             }
         }
@@ -261,6 +268,9 @@ impl Session {
     }
 
     fn captured_speech(&mut self, kind: PttKind, pcm: &[i16]) {
+        if pcm.is_empty() && self.talk.mic_failed {
+            return;
+        }
         if pcm.len() < MIN_SAMPLES {
             return self.not_understood();
         }
@@ -462,7 +472,7 @@ impl Session {
         if self.talk.installed
             && self.deps.audio.is_some()
             && !self.guard.stopped()
-            && self.scale <= MAX_VOICE_SCALE
+            && self.pace() <= MAX_VOICE_SCALE
             && self.talk.relay.is_none()
         {
             self.talk.waiting.push_back(speech);

@@ -9,7 +9,7 @@ use atc_contracts::ui::{AircraftSummary, MapModel, MapOverlay, UiModel, UiRadio,
 use atc_engine::{PilotTx, TxFrom};
 use atc_phrase::station_name;
 
-use super::Session;
+use super::{Link, NOTHING_KEPT, ONLY_LISTENING, Session};
 
 impl Session {
     pub fn model(&self) -> UiModel {
@@ -33,6 +33,7 @@ impl Session {
             conn: self.conn.clone(),
             demo: self.is_demo(),
             time_scale: self.scale,
+            clock_held: self.clock_held(),
             aircraft: self.aircraft(),
             airport: near.map(|a| a.icao.clone()),
             radios: self.radios(),
@@ -42,7 +43,7 @@ impl Session {
             map,
             overlay: self.overlay(view.route.as_ref()),
             proposals: self.proposals.clone(),
-            alerts: self.alerts.iter().map(|a| a.0.clone()).collect(),
+            alerts: self.shown_alerts(),
             voice: self.voice_status(),
             ai: self.ai_status(),
             pm_level: self.pm_level,
@@ -61,6 +62,18 @@ impl Session {
             expected: view.expected.map(named),
             strips,
         }
+    }
+
+    fn shown_alerts(&self) -> Vec<String> {
+        let lasting = match self.link {
+            _ if self.audits() => None,
+            Link::None => None,
+            Link::Demo(_) => Some(NOTHING_KEPT),
+            Link::Sim(_) => Some(ONLY_LISTENING),
+        };
+        let brief = self.alerts.iter().map(|a| a.0.as_str());
+        let brief = brief.filter(|a| Some(*a) != lasting);
+        lasting.into_iter().chain(brief).map(String::from).collect()
     }
 
     /// The window compares names, so everything in the model uses this form.

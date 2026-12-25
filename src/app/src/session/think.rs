@@ -59,7 +59,7 @@ impl Session {
 
     fn ready_ai(&self) -> Option<Arc<Ai>> {
         let ai = self.ai.as_ref().filter(|_| {
-            !self.guard.stopped() && self.scale <= MAX_VOICE_SCALE && self.talk.relay.is_none()
+            !self.guard.stopped() && self.pace() <= MAX_VOICE_SCALE && self.talk.relay.is_none()
         })?;
         (ai.status() == AiStatus::Ready).then(|| ai.clone())
     }

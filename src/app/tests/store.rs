@@ -123,10 +123,26 @@ fn audit_and_flight_are_lines_and_audit_failure_is_reported() {
     let text = fs::read_to_string(dir.0.join("flights").join(&flights[0])).unwrap();
     assert!(text.contains("olá") && text.ends_with('\n'));
 
+    // Another copy has its own audit, and every run its own mark.
+    let mut other = Store::open(dir.0.clone());
+    assert!(other.audit(&record));
+    let theirs = fs::read_to_string(dir.0.join("audit-2.jsonl")).unwrap();
+    let run = |text: &str| {
+        let line: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        line["run"].as_str().unwrap().to_string()
+    };
+    assert_ne!(run(&audit), run(&theirs));
+    drop((s, other));
+
     // The audit cannot be written over a folder.
     fs::remove_file(dir.0.join("audit.jsonl")).unwrap();
     fs::create_dir(dir.0.join("audit.jsonl")).unwrap();
-    assert!(!s.audit(&record));
+    let mut s = Store::open(dir.0.clone());
+    assert!(!s.audits() && !s.audit(&record));
+    assert_eq!(s.take_warnings().len(), 1);
+    let mut nowhere = Store::nowhere();
+    assert!(!nowhere.audit(&record));
+    assert!(nowhere.save_settings(&Settings::default()).is_err());
 }
 
 #[test]

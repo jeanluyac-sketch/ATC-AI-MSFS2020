@@ -13,7 +13,9 @@ use atc_app::ai::{AiError, Response, Transport};
 use atc_app::audio::{AudioClip, AudioEvent, Devices};
 use atc_app::secrets::Secret;
 use atc_app::session::{AiDeps, Deps, Install, Keys, Session, Sound, Voice};
+use atc_app::store::Store;
 use atc_contracts::atc::{Lang, LogLine, Speaker};
+use atc_contracts::sim::SimLink;
 use atc_contracts::ui::{ApiKey, PttKind, Settings, UiCommand, VoiceStatus};
 use atc_contracts::voice::VoiceReply;
 use serde_json::{Value, json};
@@ -28,6 +30,8 @@ pub struct Bench {
     ticks: u64,
     log: Vec<LogLine>,
     seen: u64,
+    /// Dropped after the session.
+    _folder: Option<Folder>,
 }
 
 impl Bench {
@@ -37,8 +41,20 @@ impl Bench {
             ticks: 0,
             log: vec![],
             seen: 0,
+            _folder: None,
         };
         b.collect();
+        b
+    }
+
+    /// Behind a simulator every command needs an audit on the disk.
+    pub fn sim(link: Box<dyn SimLink>, mut deps: Deps, settings: Settings) -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let folder = Folder::new(&format!("sim{}", COUNT.fetch_add(1, SeqCst)));
+        let own = || Store::open(folder.0.clone());
+        deps.store = Some(deps.store.take().unwrap_or_else(own));
+        let mut b = Self::new(Session::new(link, deps, settings));
+        b._folder = Some(folder);
         b
     }
 
@@ -235,6 +251,7 @@ pub struct SoundState {
     pub recording: bool,
     pub clips: Vec<AudioClip>,
     pub playing: bool,
+    pub no_microphone: bool,
     /// Looks at `poll` until the clip ends.
     left: u32,
     events: Vec<AudioEvent>,
@@ -249,7 +266,13 @@ impl Sound for FakeSound {
     fn end_capture(&mut self) {
         let mut s = self.0.borrow_mut();
         s.recording = false;
-        s.events.push(AudioEvent::Captured(vec![0; 16_000]));
+        if s.no_microphone {
+            let why = "Nenhum microfone encontrado.";
+            s.events.push(AudioEvent::Problem(why.into()));
+            s.events.push(AudioEvent::Captured(vec![]));
+        } else {
+            s.events.push(AudioEvent::Captured(vec![0; 16_000]));
+        }
     }
     fn capturing(&self) -> bool {
         self.0.borrow().recording

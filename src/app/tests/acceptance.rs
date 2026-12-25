@@ -44,7 +44,7 @@ type Sent = Rc<RefCell<Vec<SimCommand>>>;
 fn spied(deps: Deps, settings: Settings, deaf: bool) -> (Bench, Sent) {
     let sent = Sent::default();
     let link = Box::new(Spy(DemoSim::new(0), sent.clone(), deaf));
-    let mut b = Bench::new(Session::new(link, deps, settings));
+    let mut b = Bench::sim(link, deps, settings);
     b.run(2.0);
     (b, sent)
 }
@@ -292,7 +292,6 @@ fn a_data_folder_that_cannot_be_written_is_told_and_blocks_commands() {
 }
 
 #[test]
-#[ignore = "BUG: without a writable folder the copilot stops proposing, in silence, and the demonstration never leaves the gate"]
 fn the_demonstration_still_flies_without_a_writable_folder() {
     let folder = Folder::new("acc-demo-readonly");
     let data = folder.0.join("data");
@@ -339,7 +338,6 @@ fn a_newer_file_with_extra_fields_is_read() {
 }
 
 #[test]
-#[ignore = "BUG: saving drops the fields a newer version wrote"]
 fn a_newer_file_keeps_its_extra_fields_after_saving() {
     let folder = Folder::new("acc-newer-keep");
     let (s, store) = newer(&folder, r#"{"something_new":7}"#);
@@ -349,7 +347,6 @@ fn a_newer_file_keeps_its_extra_fields_after_saving() {
 }
 
 #[test]
-#[ignore = "BUG: one unknown value of a newer version resets every setting, volume included"]
 fn one_unknown_value_does_not_reset_every_setting() {
     let folder = Folder::new("acc-newer-enum");
     let (s, _) = newer(
@@ -405,7 +402,6 @@ fn two_copies_open_leave_readable_files() {
 }
 
 #[test]
-#[ignore = "BUG: two copies opened in the same second write into the same flight file"]
 fn two_copies_keep_two_flight_histories() {
     let folder = Folder::new("acc-two-flights");
     let mut a = Store::open(folder.0.clone());

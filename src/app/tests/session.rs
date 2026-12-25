@@ -170,20 +170,23 @@ fn yes_on_the_intercom_accepts_the_proposal() {
 #[test]
 fn without_an_audit_trail_no_command_goes_out() {
     let folder = Folder::new("audit");
-    let store = Store::open(folder.0.clone());
     std::fs::create_dir(folder.0.join("audit.jsonl")).unwrap();
+    let store = Store::open(folder.0.clone());
     let deps = Deps {
         store: Some(store),
         ..Deps::default()
     };
-    let mut b = Bench::demo(0, deps, Settings::default());
+    let link = Box::new(DemoSim::new(0));
+    let mut b = Bench::sim(link, deps, Settings::default());
     b.run(2.0);
-    b.s.command(UiCommand::SetPmLevel(0));
     let before = b.s.model().radios;
     b.s.command(UiCommand::Swap { com: 1 });
     b.run(1.0);
     assert_eq!(b.s.model().radios, before);
     assert!(b.has("registro de segurança"));
+    // It stays on the screen why nothing is sent.
+    b.run(60.0);
+    assert!(b.s.model().alerts[0].starts_with("Só ouvindo"));
 }
 
 #[test]
@@ -234,7 +237,7 @@ impl SimLink for Deaf {
 #[test]
 fn a_radio_that_does_not_change_is_reported_after_three_seconds() {
     let link = Box::new(Deaf(DemoSim::new(0), vec!["Aviso do simulador.".into()]));
-    let mut b = Bench::new(Session::new(link, Deps::default(), Settings::default()));
+    let mut b = Bench::sim(link, Deps::default(), Settings::default());
     b.run(2.0);
     let m = b.s.model();
     assert!(!m.demo && m.time_scale == 1.0 && m.pm_level == 1);
@@ -558,4 +561,162 @@ fn from_the_demonstration_to_msfs_and_back() {
     assert!(m.demo && m.pm_level == 3);
     assert!(matches!(m.conn, Conn::Connected { .. }));
     assert_eq!(m.airport.as_deref(), Some("ZZAA"));
+}
+
+/// Flying at 20x on the clearance frequency, with a person talking.
+fn fast(deps: Deps, settings: Settings) -> Bench {
+    let mut b = Bench::demo(0, deps, settings);
+    b.run(2.0);
+    b.s.command(UiCommand::SetPmLevel(1));
+    b.run(20.0);
+    b.s.command(UiCommand::Swap { com: 1 });
+    b.run(3.0);
+    b.s.command(UiCommand::SetTimeScale(20.0));
+    b
+}
+
+fn passes(b: &mut Bench, real_s: f64) -> f64 {
+    let before = b.s.now();
+    b.run(real_s);
+    b.s.now() - before
+}
+
+#[test]
+fn the_fast_clock_waits_for_the_person() {
+    let mut b = fast(Deps::default(), Settings::default());
+    assert!(!b.s.model().clock_held);
+    assert!(passes(&mut b, 2.0) > 38.0);
+
+    b.s.command(UiCommand::Typing(true));
+    assert!(passes(&mut b, 2.0) < 3.0);
+    let m = b.s.model();
+    assert!(m.clock_held && m.time_scale == 20.0);
+    b.s.command(UiCommand::Typing(false));
+    assert!(passes(&mut b, 2.0) > 38.0);
+
+    // An instruction to read back holds it, and while the person writes nobody insists.
+    ask(&mut b);
+    b.run(1.0);
+    assert!(b.s.model().clock_held);
+    b.s.command(UiCommand::Typing(true));
+    b.run(1.0);
+    let said = b.lines().len();
+    b.run(90.0);
+    assert_eq!(b.lines().len(), said, "{}", b.text());
+    // The clearance, and then the change of frequency.
+    for _ in 0..2 {
+        ask(&mut b);
+        b.run(1.0);
+    }
+    assert!(!b.s.model().clock_held, "{}", b.text());
+
+    // With the copilot doing everything there is nobody to wait for.
+    b.s.command(UiCommand::SetPmLevel(3));
+    b.s.command(UiCommand::Typing(true));
+    assert!(passes(&mut b, 2.0) > 38.0);
+}
+
+#[test]
+fn the_fast_clock_waits_for_the_button_and_for_the_voice() {
+    let fakes = Fakes::new();
+    let mut b = fast(fakes.deps(), Settings::default());
+    b.s.command(UiCommand::PttDown(PttKind::Radio));
+    assert!(passes(&mut b, 2.0) < 3.0);
+    let say = b.s.model().cues[0].say.clone();
+    fakes.voice.borrow_mut().hears.push(say);
+    b.s.command(UiCommand::PttUp(PttKind::Radio));
+    // The clearance is heard, although the chosen speed is too fast for voices.
+    b.until(5.0, |_| fakes.sound.borrow().playing);
+    assert!(b.s.model().clock_held);
+}
+
+#[test]
+fn the_level_of_the_demonstration_stays_there() {
+    let folder = Folder::new("level");
+    let deps = Deps {
+        store: Some(Store::open(folder.0.join("data"))),
+        ..Deps::default()
+    };
+    let settings = Settings {
+        simconnect_path: Some(fake_simconnect(&folder.0).to_string_lossy().into()),
+        ..Settings::default()
+    };
+    let mut b = Bench::demo(0, deps, settings.clone());
+    // What the window does when the level is changed there.
+    b.s.command(UiCommand::SetPmLevel(2));
+    let with_level = Settings {
+        pm_level: 2,
+        ..settings
+    };
+    b.s.command(UiCommand::SaveSettings(Box::new(with_level.clone())));
+    b.run(1.0);
+    assert_eq!(b.s.model().pm_level, 2);
+    b.s.command(UiCommand::UseMsfs);
+    b.run(1.0);
+    assert_eq!(b.s.model().pm_level, 1);
+    b.s.command(UiCommand::SaveSettings(Box::new(with_level)));
+    assert_eq!(b.s.model().pm_level, 1);
+    let mut saved = Store::open(folder.0.join("data"));
+    assert_eq!(saved.settings().pm_level, 1);
+    b.s.command(UiCommand::SetPmLevel(0));
+    assert_eq!(saved.settings().pm_level, 0);
+}
+
+#[test]
+fn the_conversation_is_kept_only_when_asked() {
+    let folder = Folder::new("history");
+    let flights = || std::fs::read_dir(folder.0.join("flights")).unwrap().count();
+    let deps = Deps {
+        store: Some(Store::open(folder.0.clone())),
+        ..Deps::default()
+    };
+    let mut b = Bench::demo(0, deps, Settings::default());
+    b.run(2.0);
+    b.s.command(UiCommand::SetPmLevel(1));
+    b.radio("canary one, request taxi");
+    b.intercom("canary two");
+    assert_eq!(flights(), 0);
+    let keep = Settings {
+        save_history: true,
+        ..Settings::default()
+    };
+    b.s.command(UiCommand::SaveSettings(Box::new(keep)));
+    b.intercom("canary three");
+    assert_eq!(flights(), 1);
+    for file in folder.files() {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let conversation = file.parent().unwrap().ends_with("flights");
+        assert_eq!(text.contains("canary"), conversation, "{file:?}");
+        assert!(!text.contains("canary one") && !text.contains("canary two"));
+    }
+    std::fs::write(folder.0.join("flights/old.jsonl"), "{}").unwrap();
+    b.s.command(UiCommand::ClearHistory);
+    assert!(b.has("apagado"));
+    // The one of the current flight starts again.
+    assert_eq!(flights(), 1);
+    assert!(folder.0.join("audit.jsonl").exists() && folder.0.join("settings.json").exists());
+}
+
+#[test]
+fn a_missing_microphone_is_told_once() {
+    let fakes = Fakes::new();
+    fakes.sound.borrow_mut().no_microphone = true;
+    let mut b = Bench::demo(0, fakes.deps(), Settings::default());
+    b.run(1.0);
+    b.s.command(UiCommand::PttDown(PttKind::Radio));
+    b.run(1.0);
+    b.s.command(UiCommand::PttUp(PttKind::Radio));
+    b.run(7.0);
+    let told = b.lines();
+    let told = told.iter().filter(|l| l.text.contains("microfone"));
+    assert_eq!(told.count(), 1);
+    assert!(!b.has("Não entendi"), "{}", b.text());
+}
+
+#[test]
+fn a_missing_simconnect_is_explained_step_by_step() {
+    let why = atc_app::session::explain("SimConnect.dll não encontrada: x");
+    for part in ["gratuita", "docs.flightsimulator.com", "README", "1)", "3)"] {
+        assert!(why.contains(part), "{part}");
+    }
 }

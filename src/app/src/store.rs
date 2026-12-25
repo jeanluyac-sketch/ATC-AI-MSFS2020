@@ -4,7 +4,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use atc_contracts::atc::LogLine;
@@ -13,7 +15,7 @@ use atc_contracts::raw::RawAirport;
 use atc_contracts::ui::{PttBinding, Settings};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 const MAX_FILE: u64 = 64 << 20;
 /// A flight file stops growing here; the audit moves to `audit.1.jsonl`.
@@ -21,11 +23,18 @@ const MAX_LOG: u64 = 5 << 20;
 const KEEP_FLIGHTS: usize = 50;
 const KEEP_AIRPORTS: usize = 200;
 
+/// Copies of the application that can each have their own audit file.
+const MAX_COPIES: u32 = 9;
+
 pub struct Store {
-    dir: PathBuf,
+    /// `None` when Windows gives no place for it: nothing is read nor written.
+    dir: Option<PathBuf>,
     warnings: Vec<String>,
     flight: Option<File>,
-    flights: u32,
+    /// Held open, so that another copy of the application takes another file.
+    audit: Option<(PathBuf, File)>,
+    /// Goes in every audit line: the ids of the records start again at each run.
+    run: String,
 }
 
 impl Store {
@@ -36,20 +45,40 @@ impl Store {
     }
 
     pub fn open(dir: PathBuf) -> Self {
-        let mut warnings = vec![];
+        let mut made = true;
         for sub in ["airports", "flights"] {
-            if fs::create_dir_all(dir.join(sub)).is_err() {
-                warnings = vec!["Não consigo gravar na pasta de dados do aplicativo.".into()];
-            }
+            made &= fs::create_dir_all(dir.join(sub)).is_ok();
         }
         prune(&dir.join("airports"), KEEP_AIRPORTS);
         prune(&dir.join("flights"), KEEP_FLIGHTS);
-        Self {
-            dir,
-            warnings,
-            flight: None,
-            flights: 0,
+        let mut s = Self::nowhere();
+        s.dir = Some(dir);
+        s.audit = s.open_audit();
+        if made && s.audit.is_some() {
+            s.warnings.clear();
         }
+        s
+    }
+
+    pub fn open_default() -> Self {
+        Self::default_dir().map_or_else(Self::nowhere, Self::open)
+    }
+
+    /// Windows did not say where the data goes.
+    pub fn nowhere() -> Self {
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        let n = RUNS.fetch_add(1, Relaxed);
+        Self {
+            dir: None,
+            warnings: vec!["Não consigo gravar na pasta de dados do aplicativo.".into()],
+            flight: None,
+            audit: None,
+            run: format!("{}-{}-{n}", unix(), std::process::id()),
+        }
+    }
+
+    fn path(&self, name: &str) -> Option<PathBuf> {
+        Some(self.dir.as_ref()?.join(name))
     }
 
     /// Problems since the last call, in words for the pilot.
@@ -58,17 +87,43 @@ impl Store {
     }
 
     pub fn settings(&mut self) -> Settings {
-        let read = self.read(
-            &self.dir.join("settings.json"),
-            "As configurações",
-            |_| true,
-        );
-        checked(read.unwrap_or_default())
+        self.settings_or(Settings::default())
     }
 
+    /// `first` gives what the file does not say. A value this version does not know is ignored alone.
+    pub fn settings_or(&mut self, first: Settings) -> Settings {
+        let Ok(Value::Object(mut all)) = serde_json::to_value(&first) else {
+            return first;
+        };
+        let read: Option<Map<String, Value>> = self
+            .path("settings.json")
+            .and_then(|p| self.read(&p, "As configurações", |_| true));
+        for (name, value) in read.into_iter().flatten() {
+            let alone = Map::from_iter([(name.clone(), value.clone())]);
+            if serde_json::from_value::<Settings>(alone.into()).is_err() {
+                self.warnings.push(
+                    "Uma das configurações gravadas não é conhecida e voltou ao padrão.".into(),
+                );
+            } else {
+                all.insert(name, value);
+            }
+        }
+        checked(serde_json::from_value(all.into()).unwrap_or(first))
+    }
+
+    /// Fields written by a newer version stay in the file.
     pub fn save_settings(&self, s: &Settings) -> Result<(), String> {
-        write(&self.dir.join("settings.json"), s)
-            .map_err(|_| "Não consegui gravar as configurações.".into())
+        let save = |path: PathBuf| -> std::io::Result<()> {
+            let old = fs::read(&path).unwrap_or_default();
+            let mut all: Map<String, Value> = serde_json::from_slice(&old).unwrap_or_default();
+            if let Value::Object(new) = serde_json::to_value(s)? {
+                all.extend(new);
+            }
+            write(&path, &all)
+        };
+        self.path("settings.json")
+            .and_then(|p| save(p).ok())
+            .ok_or_else(|| "Não consegui gravar as configurações.".into())
     }
 
     /// Last reading of this airport from the simulator.
@@ -96,19 +151,42 @@ impl Store {
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
         let port = icao.len() == 4 && (icao.starts_with("COM") || icao.starts_with("LPT"));
         let device = DEVICES.contains(&icao) || port && icao.ends_with(|c: char| c.is_numeric());
-        (plain && !device).then(|| self.dir.join("airports").join(format!("{icao}.json")))
+        let dir = self.path("airports").filter(|_| plain && !device)?;
+        Some(dir.join(format!("{icao}.json")))
     }
 
+    /// Starts writing the conversation of a flight.
     pub fn start_flight(&mut self, demo: bool) {
-        self.flights += 1;
         let kind = if demo { "demo" } else { "msfs" };
-        let name = format!("{}-{:03}-{kind}.jsonl", unix(), self.flights);
-        let path = self.dir.join("flights").join(name);
-        self.flight = append(&path).ok();
+        self.flight = self.path("flights").and_then(|dir| {
+            // Another copy may have started a flight in this same second.
+            (1..1000).find_map(|n| {
+                let name = format!("{}-{n:03}-{kind}.jsonl", unix());
+                let file = OpenOptions::new()
+                    .create_new(true)
+                    .append(true)
+                    .open(dir.join(name));
+                file.ok()
+            })
+        });
         if self.flight.is_none() {
             self.warnings
                 .push("Não consigo gravar o histórico deste voo.".into());
         }
+    }
+
+    pub fn end_flight(&mut self) {
+        self.flight = None;
+    }
+
+    /// Deletes the conversations, and nothing else. False when some file stayed.
+    pub fn clear_history(&mut self) -> bool {
+        self.flight = None;
+        let entries = self.path("flights").and_then(|d| fs::read_dir(d).ok());
+        let files = entries.into_iter().flatten().flatten();
+        files
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .fold(true, |all, e| fs::remove_file(e.path()).is_ok() && all)
     }
 
     pub fn log(&mut self, line: &LogLine) {
@@ -123,17 +201,53 @@ impl Store {
         }
     }
 
+    /// The first audit file no other copy is using.
+    fn open_audit(&self) -> Option<(PathBuf, File)> {
+        /// Others may read it meanwhile, not write nor delete.
+        const SHARE_READ: u32 = 1;
+        const IN_USE: i32 = 32;
+        for n in 1..=MAX_COPIES {
+            let path = self.path(&match n {
+                1 => "audit.jsonl".into(),
+                n => format!("audit-{n}.jsonl"),
+            })?;
+            let mut options = OpenOptions::new();
+            options.create(true).append(true).share_mode(SHARE_READ);
+            match options.open(&path) {
+                Ok(file) => return Some((path, file)),
+                Err(e) if e.raw_os_error() == Some(IN_USE) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether the last record went to the disk; before the first, whether its file is open.
+    pub fn audits(&self) -> bool {
+        self.audit.is_some()
+    }
+
     /// False when it is not safely on the disk: then no command may be sent.
     pub fn audit(&mut self, r: &AuditRecord) -> bool {
-        let path = self.dir.join("audit.jsonl");
-        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
+        let full = |(path, file): &mut (PathBuf, File)| {
+            let full = file.metadata().is_ok_and(|m| m.len() > MAX_LOG);
+            full.then(|| path.clone())
+        };
+        if let Some(path) = self.audit.as_mut().and_then(full) {
+            self.audit = None;
             // If it fails the file only keeps growing.
-            let _ = fs::rename(&path, self.dir.join("audit.1.jsonl"));
+            let _ = fs::rename(&path, path.with_extension("1.jsonl"));
         }
-        let line = json!({ "unix": unix(), "record": r });
-        append(&path)
-            .and_then(|mut f| append_json(&mut f, &line).and_then(|()| f.sync_data()))
-            .is_ok()
+        let line = json!({ "unix": unix(), "run": self.run, "record": r });
+        // After a failure, tried again from the start.
+        let open = self.audit.take().or_else(|| self.open_audit());
+        self.audit = open.filter(|(_, f)| {
+            let mut f = f;
+            append_json(&mut f, &line)
+                .and_then(|()| f.sync_data())
+                .is_ok()
+        });
+        self.audit.is_some()
     }
 
     fn read<T: DeserializeOwned>(
@@ -211,12 +325,8 @@ fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     done
 }
 
-fn append(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().create(true).append(true).open(path)
-}
-
 /// One write per line, so a crash can only cut the last one.
-fn append_json(file: &mut File, value: &impl Serialize) -> std::io::Result<()> {
+fn append_json(file: &mut impl Write, value: &impl Serialize) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
     file.write_all(&line)
