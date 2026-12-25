@@ -8,7 +8,7 @@ use atc_contracts::atc::{
 };
 use atc_contracts::geo::{LatLon, distance_nm};
 use atc_contracts::sim::{FlightRules, Hz};
-use atc_contracts::ui::Strip;
+use atc_contracts::ui::{Strip, StripState};
 use atc_phrase::{Notice, Readback, RenderCtx, render, render_notice};
 
 use crate::World;
@@ -36,7 +36,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            readback_s: 10.0,
+            readback_s: 25.0,
             change_s: 60.0,
             lost_s: 120.0,
             pause_s: 1.5,
@@ -116,7 +116,7 @@ pub enum Alert {
         assigned_ft: i32,
         actual_ft: i32,
     },
-    /// Two bad readbacks in a row; the instruction was said again.
+    /// Two bad readbacks or more of the same instruction.
     ReadbackFailed,
     /// Nobody provides this service here (doc 05 §5.4): `Center`, `Departure`, `Approach` or `Tower`.
     NoService(Role),
@@ -168,7 +168,7 @@ pub enum Output {
     Alert(Alert),
 }
 
-/// Instruction waiting for its readback; `left` empty means only a courtesy reply is expected.
+/// Instruction waiting for its answer. `hard`: not in force before it; `left`: values still owed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pending {
     pub action: Action,
@@ -487,9 +487,12 @@ impl Engine {
         }
         if self.title.as_ref().is_some_and(|t| *t != ident.title) {
             // Equipment is another one: what was agreed with the old aircraft no longer holds.
+            // The plan and the code stay, the clearances for this moment do not (doc 05 §14, 8).
             self.drop_pending();
+            self.void_grant(w);
             self.st.contacted.clear();
             self.st.assigned.alt_ft = None;
+            self.st.assigned.heading_mag = None;
             out.push(Output::Alert(Alert::AircraftChanged));
         }
         if self.title.as_ref() != Some(&ident.title) {
@@ -611,8 +614,34 @@ impl Engine {
     }
 
     pub(crate) fn render(&self, station: &Station, action: &Action) -> Rendered {
-        let ctx = self.render_ctx(station);
+        let mut ctx = self.render_ctx(station);
+        let arrived = matches!(
+            self.st.phase,
+            Phase::Descent
+                | Phase::Approach
+                | Phase::Pattern
+                | Phase::Final
+                | Phase::GoAround
+                | Phase::Landing
+                | Phase::RunwayExit
+                | Phase::TaxiIn
+        );
+        // The second farewell wishes a good flight in Portuguese.
+        if arrived && matches!(action, Action::Handoff { .. }) && ctx.seed % 3 == 1 {
+            ctx.seed += 1;
+        }
+        let owed = self.st.pending.as_ref().filter(|p| p.hard);
         match action {
+            Action::RequestReadback { items } | Action::CorrectReadback { items }
+                if let Some(p) = owed.filter(|p| p.failures > 0 || items.is_empty()) =>
+            {
+                self.ask_again(
+                    p,
+                    matches!(action, Action::CorrectReadback { .. }),
+                    items,
+                    &ctx,
+                )
+            }
             Action::AckEmergency { pan, .. } if self.st.grounded => {
                 render_notice(Notice::EmergencyOnGround { pan: *pan }, None, &ctx)
             }
@@ -672,7 +701,7 @@ impl Engine {
 
     pub(crate) fn drop_pending(&mut self) {
         if let Some(p) = self.st.pending.take() {
-            self.close_strip(p.strip, false);
+            self.close_strip(p.strip, StripState::Unconfirmed);
         }
     }
 

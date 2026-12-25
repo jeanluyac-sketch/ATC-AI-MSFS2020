@@ -758,9 +758,10 @@ fn insisting_on_the_error_never_puts_it_in_force() {
     let wrong = b.engine.cues(&b.world())[0]
         .say
         .replace("5000 ft", "7000 ft");
-    for _ in 0..8 {
+    for i in 0..8 {
         let outs = b.pilot(&wrong);
-        assert_eq!(said(&outs).len(), 1, "{}", b.text());
+        // Corrected twice at once, then by the timer.
+        assert_eq!(said(&outs).len(), usize::from(i < 2), "{}", b.text());
         assert!(b.engine.view().assigned.squawk.is_none());
         assert!(b.engine.view().pending.is_some());
     }

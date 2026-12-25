@@ -1,6 +1,6 @@
 //! What the pilot can say now (cue cards, and the calls of the PM).
 
-use atc_contracts::atc::{Phase, Rendered, Role, Station};
+use atc_contracts::atc::{Action, Phase, Rendered, Role, Station};
 use atc_contracts::geo::distance_nm;
 use atc_contracts::sim::FlightRules;
 use atc_contracts::ui::Cue;
@@ -76,7 +76,12 @@ impl Engine {
     /// Readback of what this station is waiting for.
     fn readback_text(&self, s: &Station) -> Option<Rendered> {
         let p = self.st.pending.as_ref().filter(|p| p.station.id == s.id)?;
-        Some(pilot_readback(&p.action, &self.render_ctx(s)))
+        // Not understood twice: only what is missing.
+        let items = p.left.clone();
+        let short = p.hard && p.failures > 1 && !items.is_empty();
+        let rest = Action::CorrectReadback { items };
+        let action = if short { &rest } else { &p.action };
+        Some(pilot_readback(action, &self.render_ctx(s)))
     }
 
     /// Sentence for a request the pilot named on the intercom; `None` when it makes no sense now.
@@ -235,14 +240,17 @@ impl Engine {
                     let near = self.arr(w).is_some_and(|a| {
                         distance_nm(a.pos, w.ac.pos) < self.cfg.params.approach_nm
                     });
-                    if near && self.arriving(w) && self.serves(w, s, Role::Approach) {
+                    // Being vectored to it already.
+                    let served = st.assigned.heading_mag.is_some();
+                    if near && !served && self.arriving(w) && self.serves(w, s, Role::Approach) {
                         can.push(PilotRequest::Approach {
                             name: None,
                             runway: st.arr_runway.clone(),
                         });
                     }
+                    let lower = |ft: i32| st.assigned.alt_ft.is_none_or(|now| ft < now);
                     if matches!(st.phase, P::Enroute | P::Descent | P::Approach)
-                        && self.asked_descent(w, s, None).is_some()
+                        && self.asked_descent(w, s, None).is_some_and(lower)
                     {
                         can.push(PilotRequest::Descent { alt_ft: None });
                     }

@@ -4,9 +4,10 @@
 pub mod demo_bridge;
 
 use atc_airport::{Airport, Airports};
-use atc_contracts::atc::{Phase, Role, Station};
+use atc_contracts::atc::{Action, Phase, Role, Station};
 use atc_contracts::guard::{CommandRequest, Decision, Guard, RequestedBy, SimCommand};
 use atc_contracts::sim::{AircraftState, FlightPlan, Radios, SimEvent, SimLink, TrafficTarget};
+use atc_contracts::ui::StripState;
 use atc_engine::{
     Alert, Engine, EngineConfig, Output, PilotTx, Pm, PmAct, PmConfig, TurnPlan, TxFrom, World,
 };
@@ -40,6 +41,8 @@ pub struct Bench {
     /// Every output, in order.
     pub all: Vec<Output>,
     carried: Vec<Output>,
+    /// Instruction whose answer is owed.
+    owed: Option<Action>,
 }
 
 impl Bench {
@@ -75,6 +78,7 @@ impl Bench {
             log: vec![],
             all: vec![],
             carried: vec![],
+            owed: None,
         };
         for _ in 0..4 {
             b.step();
@@ -302,6 +306,43 @@ impl Bench {
             }
         }
         self.all.extend(outs.iter().cloned());
+        self.one_step_at_a_time(outs);
+    }
+
+    /// Nobody goes on to the next step, or hands the aircraft over, while a readback is owed.
+    fn one_step_at_a_time(&mut self, outs: &[Output]) {
+        for o in outs {
+            match o {
+                Output::Issued(new) => {
+                    if let Some(old) = self.owed.replace(new.clone()) {
+                        let stop = matches!(new, Action::HoldPosition | Action::GoAround { .. });
+                        // Only informs, so it may end without an answer.
+                        let told = matches!(old, Action::ExpectApproach { .. });
+                        assert!(
+                            stop || told || kind(&old) == kind(new),
+                            "{new:?} while {old:?} was not read back\n{}",
+                            self.text()
+                        );
+                    }
+                }
+                // Something else ended it: flown already, another station, an emergency.
+                Output::Acknowledged(_)
+                | Output::HandoffDone { .. }
+                | Output::PhaseChanged { .. }
+                | Output::Alert(
+                    Alert::Emergency(_) | Alert::SessionReset | Alert::AircraftChanged,
+                ) => self.owed = None,
+                _ => {}
+            }
+        }
+        let view = self.engine.view();
+        self.owed = view.pending;
+        for (i, s) in view.strips.iter().enumerate() {
+            if s.state == StripState::Superseded {
+                let next = view.strips.get(i + 1).map(|n| title_kind(&n.title));
+                assert_eq!(next, Some(title_kind(&s.title)), "{s:?}\n{}", self.text());
+            }
+        }
     }
 
     fn note(&mut self, who: &str, text: &str) {
@@ -332,4 +373,25 @@ pub fn alerts(outs: &[Output]) -> Vec<&Alert> {
             _ => None,
         })
         .collect()
+}
+
+fn kind(a: &Action) -> &str {
+    match a {
+        Action::VfrTakeoff { .. } => "Takeoff",
+        Action::TaxiCorrection { .. } => "Taxi",
+        Action::TouchAndGo { .. } | Action::ContinueApproach { .. } => "Land",
+        Action::Descend { .. } | Action::CheckAltitude { .. } => "Climb",
+        Action::Direct { .. } | Action::ResumeNav => "Heading",
+        other => other.name(),
+    }
+}
+
+fn title_kind(title: &str) -> &str {
+    match title {
+        "Nova rota de táxi" => "Táxi",
+        "Toque e arremetida" | "Continuar aproximação" | "Arremeter" => "Pouso",
+        "Descer" => "Subir",
+        "Direto" | "Navegação própria" => "Proa",
+        other => other,
+    }
 }

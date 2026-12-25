@@ -7,7 +7,7 @@ use atc_contracts::atc::{Action, Phase, Role, UnableReason};
 use atc_contracts::geo::{LatLon, Xy, norm360, offset};
 use atc_contracts::guard::SimCommand;
 use atc_contracts::sim::{FlightRules, SimLink, TrafficTarget};
-use atc_contracts::ui::{ItemCheck, StripState};
+use atc_contracts::ui::{ItemCheck, Strip, StripState};
 use atc_engine::{Alert, EngineConfig, Output, PilotTx, PmAct, SilentReason, TxFrom, World};
 use atc_phrase::{Intent, PmOrder};
 use atc_sim::demo::{DemoOrder, Fault};
@@ -106,14 +106,24 @@ fn a_wrong_value_is_corrected_and_then_confirmed() {
 }
 
 #[test]
-fn missing_items_are_asked_for_and_two_failures_repeat_everything() {
+fn missing_items_are_asked_for_and_then_only_they_are_confirmed() {
     let mut b = manual();
     clearance(&mut b);
     let outs = b.pilot("Cleared to Boreal airport, runway 27, ZZ-DMO");
     assert_eq!(said(&outs), ["RequestReadback"], "{}", b.text());
     let outs = b.pilot("Roger, ZZ-DMO");
-    assert_eq!(said(&outs), ["IfrClearance"], "{}", b.text());
     assert!(alerts(&outs).contains(&&Alert::ReadbackFailed));
+    let text = words(&outs, "RequestReadback");
+    assert!(
+        text.starts_with("ZZ-DMO, confirm") && text.contains("5000 ft") && text.contains("squawk"),
+        "{text}"
+    );
+    assert!(!text.contains("Boreal"), "{text}");
+    // The cue card has the same items, and they are enough.
+    let cue = b.engine.cues(&b.world())[0].say.clone();
+    assert!(!cue.contains("Boreal"), "{cue}");
+    let outs = b.pilot(&cue);
+    assert!(said(&outs).contains(&"Handoff"), "{}", b.text());
 }
 
 #[test]
@@ -371,7 +381,7 @@ fn an_altitude_bust_is_noticed_once_a_minute() {
 #[test]
 fn an_early_descent_is_given_and_one_below_the_floor_is_not() {
     let mut b = inbound();
-    b.run(20.0);
+    b.run(30.0);
     let outs = b.pilot("ZZ-DMO, request descent 1000 ft");
     let refused = Action::Unable {
         reason: UnableReason::NotNow,
@@ -562,7 +572,7 @@ fn a_lost_connection_freezes_everything() {
     let outs = b.pilot("Aurora Clearance, ZZ-DMO, say again");
     assert_eq!(outs, [Output::Silent(SilentReason::Disconnected)]);
     b.sim.inject(Fault::Reconnect);
-    let outs = b.run(5.0);
+    let outs = b.run(17.0);
     assert!(alerts(&outs).is_empty(), "{}", b.text());
     assert!(pending(&b).is_some());
 }
@@ -1179,4 +1189,285 @@ fn the_expected_approach_owes_only_the_altimeter_setting() {
     assert_eq!(answer(format!("QNH {}, ZZ-DMO", qnh - 10)), (wrong, true));
     let missing = ["RequestReadback".to_string()].to_vec();
     assert_eq!(answer("Roger, ZZ-DMO".into()), (missing, true));
+}
+
+// --- what is still owed ----------------------------------------------------------------------
+
+fn crew_stops(b: &mut Bench) {
+    b.pm_cfg.autopilot_crew = false;
+    b.pm_cfg.reads_back = false;
+    b.pm_cfg.level = 1;
+}
+
+/// Flies with the crew until `want` is waiting for its answer, then leaves the radio to the test.
+fn owing(want: fn(&Action) -> bool) -> Bench {
+    let mut b = Bench::new(0);
+    b.run_until(4000.0, |b| pending(b).as_ref().is_some_and(want));
+    crew_stops(&mut b);
+    b
+}
+
+fn last_strip(b: &Bench) -> (String, StripState) {
+    let s = b.engine.view().strips.last().unwrap().clone();
+    (s.title, s.state)
+}
+
+#[test]
+fn a_mangled_readback_is_still_a_readback() {
+    for text in [
+        "Clear to Boreal airport, runway 27, climb and maintain 7000 ft, squawk 1111, frequency 119.1, ZZ-DMO",
+        "ZZ-DMO, runway 27 vacated, squawk 1111",
+        "ZZ-DMO, climbing 7000 ft",
+    ] {
+        let mut b = manual();
+        clearance(&mut b);
+        let outs = b.pilot(text);
+        assert_eq!(said(&outs), ["CorrectReadback"], "{}", b.text());
+        assert!(pending(&b).is_some());
+        assert_eq!(last_strip(&b).1, StripState::Pending);
+    }
+}
+
+#[test]
+fn a_new_request_waits_for_the_readback() {
+    let mut b = manual();
+    clearance(&mut b);
+    for text in ["request pushback", "request taxi"] {
+        let outs = b.pilot(&format!("ZZ-DMO, {text}"));
+        assert_eq!(said(&outs), ["RequestReadback"], "{}", b.text());
+        assert!(matches!(pending(&b), Some(Action::IfrClearance { .. })));
+    }
+}
+
+#[test]
+fn an_altimeter_nobody_understands_does_not_hold_the_flight() {
+    let mut b = owing(|a| matches!(a, Action::ExpectApproach { .. }));
+    let bad = "QNH 101, expect ILS approach runway 15, ZZ-DMO";
+    let count = |outs: &[Output]| said(outs).len();
+    assert_eq!(said(&b.pilot(bad)).len(), 1, "{}", b.text());
+    let text = words(&b.pilot(bad), "RequestReadback");
+    assert!(text.starts_with("ZZ-DMO, confirm QNH 1"), "{text}");
+    let cue = b.engine.cues(&b.world())[0].say.clone();
+    assert!(cue.starts_with("QNH 1") && !cue.contains("ILS"), "{cue}");
+    assert_eq!(count(&b.pilot(bad)), 0, "{}", b.text());
+    assert_eq!(count(&b.run(28.0)), 0, "{}", b.text());
+    let outs = b.run(17.0);
+    assert_eq!(said(&outs), ["RequestReadback"], "{}", b.text());
+    let text = words(&b.pilot(bad), "RequestReadback");
+    assert!(text.starts_with("ZZ-DMO, QNH 1"), "{text}");
+    assert!(pending(&b).is_none());
+    let expected = ("Aproximação prevista".to_string(), StripState::Unconfirmed);
+    assert_eq!(last_strip(&b), expected);
+    let outs = b.run(400.0);
+    assert!(said(&outs).contains(&"Descend"), "{}", b.text());
+}
+
+#[test]
+fn a_clearance_never_read_back_right_is_never_in_force() {
+    let mut b = owing(|a| matches!(a, Action::Descend { .. }));
+    let before = b.engine.view().assigned.alt_ft;
+    let mut times = vec![];
+    for _ in 0..5 {
+        b.pilot("ZZ-DMO, descending 7700 ft");
+        let from = b.now;
+        while said(&b.step()).is_empty() {
+            assert!(b.now - from < 70.0, "{}", b.text());
+        }
+        times.push(b.now - from);
+        assert!(matches!(pending(&b), Some(Action::Descend { .. })));
+        assert_eq!(b.engine.view().assigned.alt_ft, before);
+    }
+    // 25 s, 30 s and then once a minute, for as long as it takes, plus the words themselves.
+    for (got, want) in times.iter().zip([25.0, 25.0, 30.0, 60.0, 60.0]) {
+        assert!((want - 1.0..want + 13.0).contains(got), "{times:?}");
+    }
+    let outs = b.run(400.0);
+    assert!(said(&outs).len() >= 5 && !alerts(&outs).contains(&&Alert::LostComm));
+    b.say_cue("Cotejar");
+    let v = b.engine.view();
+    assert_ne!(v.assigned.alt_ft, before, "{}", b.text());
+    let done = |s: &Strip| s.title == "Descer" && s.state == StripState::Done;
+    assert!(v.strips.iter().any(done), "{:?}", v.strips);
+}
+
+#[test]
+fn a_reminder_to_change_frequency_owes_nothing() {
+    let mut b = owing(|a| matches!(a, Action::Handoff { .. }));
+    b.say_cue("Cotejar");
+    let outs = b.run(70.0);
+    assert_eq!(said(&outs), ["Handoff"], "{}", b.text());
+    assert!(pending(&b).is_none());
+    let cues = b.engine.cues(&b.world());
+    assert!(cues.iter().all(|c| c.title != "Cotejar"), "{cues:?}");
+}
+
+#[test]
+fn a_direct_and_a_stand_are_ticked_only_after_an_answer() {
+    let direct: fn(&Action) -> bool = |a| matches!(a, Action::Direct { .. });
+    let stand: fn(&Action) -> bool = |a| matches!(a, Action::Taxi { runway: None, .. });
+    for (want, wrong) in [
+        (direct, "Direct BOREA, ZZ-DMO"),
+        (stand, "Taxi to stand 9, ZZ-DMO"),
+    ] {
+        let mut b = owing(want);
+        assert_eq!(last_strip(&b).1, StripState::Pending);
+        let mut other = b.engine.clone();
+        let cue = b.engine.cues(&b.world())[0].clone();
+        assert_eq!(cue.title, "Cotejar");
+        let wrong = match pending(&b) {
+            Some(Action::Direct { fix }) => {
+                let plan = &b.world().plan.waypoints;
+                let ends = ["ZZAA", "ZZBB"];
+                let next = plan
+                    .iter()
+                    .find(|p| p.id != fix && !ends.contains(&p.id.as_str()));
+                format!("Direct {}, ZZ-DMO", next.unwrap().id)
+            }
+            _ => wrong.to_string(),
+        };
+        let outs = b.pilot(&wrong);
+        let text = words(&outs, "CorrectReadback");
+        assert!(text.contains("negative, "), "{text}\n{}", b.text());
+        assert_eq!(last_strip(&b).1, StripState::Pending);
+        b.pilot(&cue.say);
+        assert_eq!(last_strip(&b).1, StripState::Done, "{}", b.text());
+        // "Roger" is an answer too.
+        let tx = PilotTx {
+            text: "Roger, ZZ-DMO".into(),
+            from: TxFrom::Pilot,
+            com: 1,
+            low_confidence: false,
+        };
+        let plan = other.plan_turn(&b.world(), &tx);
+        other.apply(&b.world(), &plan, plan.default, None);
+        assert!(other.view().pending.is_none());
+    }
+}
+
+#[test]
+fn a_request_already_served_is_not_offered() {
+    let mut b = owing(|a| matches!(a, Action::Descend { .. }));
+    b.say_cue("Cotejar");
+    let cues = b.engine.cues(&b.world());
+    assert!(cues.iter().all(|c| c.title != "Pedir descida"), "{cues:?}");
+}
+
+#[test]
+fn nobody_wishes_a_good_flight_to_an_arrival() {
+    for seed in 0..3 {
+        let cfg = EngineConfig {
+            profile: atc_contracts::atc::Profile::DeceaPt,
+            ..EngineConfig::default()
+        };
+        let mut b = Bench::with(seed, cfg, true);
+        b.run_until(4000.0, |b| b.phase() == Phase::Approach);
+        let from = b.log.len();
+        b.run_until(3000.0, |b| b.engine.view().ended);
+        let late = b.log[from..].join("\n");
+        assert!(!late.contains("bom voo"), "{late}");
+    }
+}
+
+// --- another aircraft, another place ---------------------------------------------------------
+
+#[test]
+fn another_aircraft_in_flight_keeps_the_plan_and_loses_the_clearances() {
+    let mut b = owing(|a| matches!(a, Action::Descend { .. }));
+    let squawk = b.engine.view().assigned.squawk;
+    let swapped = |b: &Bench| {
+        let mut ac = b.world().ac.clone();
+        ac.ident.title = "Another aircraft".into();
+        ac.ident.atc_id = "ZZ-NEW".into();
+        ac
+    };
+    let mut e = b.engine.clone();
+    let ac = swapped(&b);
+    let now = b.now + 0.5;
+    let outs = e.tick(&World {
+        now,
+        ac: &ac,
+        ..b.world()
+    });
+    assert!(alerts(&outs).contains(&&Alert::AircraftChanged));
+    let v = e.view();
+    assert_eq!((v.pending, v.assigned.alt_ft), (None, None));
+    assert_eq!(v.assigned.squawk, squawk);
+    assert_eq!(v.callsign, "ZZ-NEW");
+    assert_eq!(v.strips.last().unwrap().state, StripState::Unconfirmed);
+    // The flight goes on: the descent is given again, to the new call sign.
+    let mut spoken = vec![];
+    for _ in 0..60 {
+        b.step();
+        let ac = swapped(&b);
+        spoken.extend(e.tick(&World {
+            ac: &ac,
+            ..b.world()
+        }));
+    }
+    assert!(
+        words(&spoken, "Descend").starts_with("ZZ-NEW"),
+        "{spoken:?}"
+    );
+    // On the ground, the runway is no longer cleared either.
+    let mut b = cleared_for_takeoff();
+    let mut ac = b.world().ac.clone();
+    ac.ident.title = "Another aircraft".into();
+    let mut e = b.engine.clone();
+    let now = b.now + 0.5;
+    e.tick(&World {
+        now,
+        ac: &ac,
+        ..b.world()
+    });
+    let tx = PilotTx {
+        text: "Aurora Tower, say again".into(),
+        from: TxFrom::Pilot,
+        com: 1,
+        low_confidence: false,
+    };
+    let w = World {
+        now,
+        ac: &ac,
+        ..b.world()
+    };
+    let plan = e.plan_turn(&w, &tx);
+    let outs = e.apply(&w, &plan, plan.default, None);
+    assert!(!said(&outs).contains(&"Takeoff"), "{:?}", said(&outs));
+    b.step();
+}
+
+#[test]
+fn an_aircraft_found_in_the_air_is_followed_from_there() {
+    // The engine believes it is still at the stand, with a clearance to read back.
+    let mut b = manual();
+    clearance(&mut b);
+    let mut ac = b.world().ac.clone();
+    ac.on_ground = false;
+    ac.gs_kt = 180.0;
+    ac.ias_kt = 180.0;
+    ac.alt_agl_ft = 4000.0;
+    ac.alt_msl_ft += 4000.0;
+    ac.alt_ind_ft += 4000.0;
+    let mut e = b.engine.clone();
+    let mut outs = vec![];
+    for i in 1..=20 {
+        outs.extend(e.tick(&World {
+            now: b.now + 0.5 * f64::from(i),
+            ac: &ac,
+            ..b.world()
+        }));
+    }
+    let from = Phase::Parked;
+    let desync = |o: &&Alert| matches!(o, Alert::Desync { from: f, .. } if *f == from);
+    assert_eq!(alerts(&outs).iter().filter(|a| desync(a)).count(), 1);
+    let v = e.view();
+    assert!(v.pending.is_none() && !v.ended);
+    assert_eq!(v.assigned.squawk, None, "nothing unread came into force");
+    assert_eq!(v.strips.last().unwrap().state, StripState::Unconfirmed);
+    assert!(
+        said(&outs).iter().all(|n| *n == "Atis"),
+        "{:?}",
+        said(&outs)
+    );
+    assert_eq!(v.expected.map(|s| s.role), Some(Role::Departure));
 }

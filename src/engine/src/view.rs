@@ -27,7 +27,7 @@ pub struct EngineView {
     /// Oldest first.
     pub strips: Vec<Strip>,
     pub route: Option<TaxiRoute>,
-    /// Instruction waiting for a readback.
+    /// Instruction waiting for a readback, with all its values: none of them is in force yet.
     pub pending: Option<Action>,
     pub assigned: Assigned,
     /// Declared by voice or by a clearance; else the plan's.
@@ -122,19 +122,15 @@ impl Engine {
         id
     }
 
-    pub(crate) fn close_strip(&mut self, id: Option<u64>, done: bool) {
+    pub(crate) fn close_strip(&mut self, id: Option<u64>, state: StripState) {
         let Some((_, s)) = self.strips.iter_mut().find(|s| Some(s.0) == id) else {
             return;
         };
         if s.state != StripState::Pending {
             return;
         }
-        s.state = if done {
-            StripState::Done
-        } else {
-            StripState::Superseded
-        };
-        if done {
+        s.state = state;
+        if state == StripState::Done {
             for i in s.items.iter_mut().filter(|i| i.check != ItemCheck::Info) {
                 i.check = ItemCheck::Ok;
             }
@@ -195,6 +191,7 @@ fn title(action: &Action) -> &'static str {
         Action::Speed { .. } => "Velocidade",
         Action::ResumeNav => "Navegação própria",
         Action::ClearApproach { .. } => "Aproximação",
+        Action::ExpectApproach { .. } => "Aproximação prevista",
         Action::AssignStar { .. } => "Chegada",
         _ => "Instrução",
     }
@@ -248,7 +245,9 @@ fn extra_items(action: &Action) -> Vec<StripItem> {
             }
             out.extend(parking.as_ref().map(|p| info("Box", p.clone())));
         }
-        Action::ClearApproach { name, .. } | Action::AssignStar { name } => {
+        Action::ClearApproach { name, .. }
+        | Action::ExpectApproach { name, .. }
+        | Action::AssignStar { name } => {
             out.push(info("Nome", name.clone()));
         }
         Action::Direct { fix } => out.push(info("Fixo", fix.clone())),

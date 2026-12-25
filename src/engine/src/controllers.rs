@@ -4,9 +4,11 @@ use atc_airport::{Airport, Resolution, ResolveCtx};
 use atc_contracts::atc::{Action, Phase, Role, Station, Zone};
 use atc_contracts::geo::distance_nm;
 use atc_contracts::sim::{FlightRules, RadioState};
+use atc_contracts::ui::StripState;
 
 use crate::World;
 use crate::permit::runway_of;
+use crate::readback::{informs_only, owes_answer, same_kind};
 use crate::state::{Alert, Emergency, Engine, Handoff, Output, Pending};
 
 /// What the active controller does next without being asked.
@@ -41,6 +43,8 @@ pub(crate) fn is_radar(role: Role) -> bool {
 
 /// Accepted instructions a pilot may still be reading back.
 const ACCEPTED: usize = 3;
+/// An order to stop is said again this soon, in seconds.
+const STOP_S: f64 = 5.0;
 
 impl Engine {
     pub(crate) fn rules(&self, w: &World) -> FlightRules {
@@ -313,7 +317,12 @@ impl Engine {
                     .st
                     .handoff
                     .as_ref()
-                    .is_some_and(|h| h.to.freq == *freq && h.to.name == *name);
+                    .filter(|h| h.to.freq == *freq && h.to.name == *name);
+                // Read back already: this is only a reminder to change.
+                if same.is_some_and(|h| h.acked.is_some()) {
+                    return;
+                }
+                let same = same.is_some();
                 if !same && let Some(to) = self.station_named(w, name, *role, *freq) {
                     self.st.handoff = Some(Handoff {
                         from: Some(station.clone()),
@@ -345,8 +354,14 @@ impl Engine {
             _ => {}
         }
         let left = action.readback();
-        let hard = !left.is_empty() && !matches!(action, Action::RedirectTo { .. });
+        let hard = owes_answer(&action);
         if !(hard || action.is_clearance() || matches!(action, Action::RedirectTo { .. })) {
+            return;
+        }
+        // Somebody else was called meanwhile: what the first controller is owed still stands.
+        if matches!(action, Action::RedirectTo { .. })
+            && self.st.pending.as_ref().is_some_and(|p| p.hard)
+        {
             return;
         }
         // The same words again: the pilot still owes the same readback.
@@ -355,15 +370,17 @@ impl Engine {
         {
             return;
         }
+        if let Some(old) = self.st.pending.take_if(|p| same_kind(&p.action, &action)) {
+            self.close_strip(old.strip, StripState::Superseded);
+        }
         self.drop_pending();
         let route = self.route_of(w, &action);
-        let strip = action
-            .is_clearance()
+        let strip = (action.is_clearance() || informs_only(&action))
             .then(|| self.open_strip(station, &action));
         let pending = Pending {
             action: action.clone(),
             station: station.clone(),
-            left: if hard { left } else { vec![] },
+            left,
             hard,
             failures: 0,
             repeats: 0,
@@ -375,8 +392,9 @@ impl Engine {
         out.push(Output::Issued(action));
         self.st.pending = Some(pending.clone());
         if !hard {
-            // Nothing to read back, so it is in force at once; the reply is a courtesy.
-            self.in_force(w, pending, out);
+            // Nothing to read back, so it is in force at once; its strip still waits for a reply.
+            let strip = None;
+            self.in_force(w, Pending { strip, ..pending }, out);
         }
     }
 
@@ -396,7 +414,7 @@ impl Engine {
     }
 
     fn in_force(&mut self, w: &World, p: Pending, out: &mut Vec<Output>) {
-        self.close_strip(p.strip, true);
+        self.close_strip(p.strip, StripState::Done);
         let now = self.time(w);
         out.push(Output::Acknowledged(p.action.clone()));
         if p.hard {
@@ -565,20 +583,32 @@ impl Engine {
         }
         let silent = now - self.st.quiet_at;
         if let Some(pending) = &mut self.st.pending {
-            // An order to stop is not left unanswered for long.
-            let patience = match pending.words {
-                Some(_) => p.readback_s / 2.0,
-                None => p.readback_s,
+            // Farther and farther apart: whoever reads the answer out needs time.
+            let step = pending.repeats.max(pending.failures.saturating_sub(2));
+            let patience = match (&pending.words, step) {
+                // An order to stop is not left unanswered for long.
+                (Some(_), _) => STOP_S,
+                (None, 0) if matches!(pending.action, Action::GoAround { .. }) => 2.0 * STOP_S,
+                (None, 0) => p.readback_s,
+                (None, 1) => 30.0,
+                _ => 60.0,
             };
             if silent < patience {
                 return;
             }
             if !pending.hard && (pending.words.is_none() || pending.repeats > 0) {
-                self.st.pending = None;
-            } else if pending.repeats < 2 {
+                self.drop_pending();
+            } else if pending.repeats < 2 || (pending.hard && pending.failures > 3) {
                 pending.repeats += 1;
-                let (action, words) = (pending.action.clone(), pending.words.clone());
+                let (action, words) = if pending.hard && pending.failures > 1 {
+                    let items = pending.left.clone();
+                    (Action::RequestReadback { items }, None)
+                } else {
+                    (pending.action.clone(), pending.words.clone())
+                };
                 self.say(w, &active, action, words, out);
+            } else if informs_only(&pending.action) {
+                self.drop_pending();
             } else if silent >= p.lost_s {
                 self.st.lost = true;
                 out.push(Output::Alert(Alert::LostComm));
@@ -601,7 +631,6 @@ impl Engine {
                 role: h.to.role,
                 freq: h.to.freq,
             };
-            h.acked = None;
             self.say(w, &active, action, None, out);
         }
     }

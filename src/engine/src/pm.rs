@@ -314,7 +314,9 @@ fn warning(o: &Output, e: &Engine, w: &World) -> Option<String> {
                 assigned_ft,
                 actual_ft,
             } => format!("Altitude: estamos a {actual_ft}, autorizado {assigned_ft} pés."),
-            Alert::ReadbackFailed => "Coteje de novo, com calma.".into(),
+            Alert::ReadbackFailed => {
+                "Não entenderam. Repita com calma ou escreva a resposta.".into()
+            }
             Alert::NoService(role) => match role {
                 Role::Center => "Sem serviço de rota daqui em diante.".into(),
                 Role::Tower => "Aeroporto sem torre: sem autorização de pista.".into(),

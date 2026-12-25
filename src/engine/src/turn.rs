@@ -4,12 +4,12 @@ use atc_airport::Resolution;
 use atc_contracts::atc::{Action, Item, Phase, Rendered, Role, Station, UnableReason};
 use atc_contracts::geo::distance_nm;
 use atc_contracts::sim::FlightRules;
-use atc_phrase::{
-    CallsignMatch, Intent, ParseCtx, Parsed, Readback, check_readback, parse, validate,
-};
+use atc_contracts::ui::StripState;
+use atc_phrase::{CallsignMatch, Intent, ParseCtx, Parsed, Readback, parse, validate};
 
 use crate::World;
 use crate::controllers::{Next, is_radar, on_surface};
+use crate::readback::{Verdict, asks, is_reply};
 use crate::state::{Alert, Emergency, Engine, Output, Pending, SilentReason};
 use crate::values::{round_to, speech_s};
 
@@ -53,12 +53,6 @@ pub struct TurnPlan {
 
 /// Two frequencies closer than this are the same channel.
 const CHANNEL_HZ: u32 = 12_500;
-
-/// Result of a readback and what is still owed after it.
-struct Verdict {
-    result: Readback,
-    left: Vec<Item>,
-}
 
 fn answers(role: Role) -> bool {
     !matches!(role, Role::Atis | Role::Awos | Role::Ctaf | Role::Multicom)
@@ -146,7 +140,7 @@ impl Engine {
             actions = if low_confidence || matches!(parsed.callsign, CallsignMatch::Other(_)) {
                 vec![Action::SayAgain]
             } else {
-                self.answer(w, s, &parsed)
+                self.one_step(s, self.answer(w, s, &parsed))
             };
         }
         let options = station.as_ref().map_or(vec![], |s| {
@@ -191,7 +185,7 @@ impl Engine {
         {
             let complete = |v: &Verdict| v.result == Readback::Complete;
             if !plan.low_confidence
-                && let Some(v) = self.verdict(heard, &plan.parsed).filter(complete)
+                && let Some(v) = self.verdict(w, heard, &plan.parsed).filter(complete)
             {
                 self.settle(w, v, &mut out);
             }
@@ -312,8 +306,15 @@ impl Engine {
         }
         // Any reply settles an instruction that needs no readback; it is in force already.
         let soft = |x: &mut Pending| !x.hard && x.station.id == s.id;
-        self.st.pending.take_if(soft);
-        match self.verdict(s, p) {
+        if let Some(old) = self.st.pending.take_if(soft) {
+            let state = if asks(p.intent) {
+                StripState::Unconfirmed
+            } else {
+                StripState::Done
+            };
+            self.close_strip(old.strip, state);
+        }
+        match self.verdict(w, s, p) {
             Some(v) => {
                 self.settle(w, v, out);
                 return;
@@ -374,91 +375,6 @@ impl Engine {
         }
     }
 
-    fn settle(&mut self, w: &World, v: Verdict, out: &mut Vec<Output>) {
-        if let Some(id) = self.st.pending.as_ref().and_then(|p| p.strip) {
-            let wrong: &[Item] = match &v.result {
-                Readback::Wrong(items) => items,
-                _ => &[],
-            };
-            self.mark_strip(id, &v.left, wrong);
-        }
-        if v.result == Readback::Complete {
-            self.acknowledge(w, out);
-            return;
-        }
-        let Some(p) = &mut self.st.pending else {
-            return;
-        };
-        p.failures += 1;
-        p.repeats = 0;
-        p.left = v.left;
-        p.corrected |= matches!(v.result, Readback::Wrong(_));
-        out.push(Output::ReadbackBad(v.result));
-        if p.failures >= 2 {
-            // The whole instruction is said again, so all of it is owed again.
-            p.failures = 0;
-            p.left = p.action.readback();
-            out.push(Output::Alert(Alert::ReadbackFailed));
-        }
-    }
-
-    /// `None` when the transmission is not a readback of what is pending with this station.
-    fn verdict(&self, s: &Station, p: &Parsed) -> Option<Verdict> {
-        let pending: &Pending = self.st.pending.as_ref().filter(|x| x.station.id == s.id)?;
-        if !pending.hard {
-            return None;
-        }
-        let mut all = pending.action.readback();
-        // Only the altimeter setting is owed, but a runway said with it has to be the right one.
-        if let Action::ExpectApproach { runway, .. } = &pending.action
-            && p.items.iter().any(|i| matches!(i, Item::Runway(_)))
-        {
-            all.push(Item::Runway(runway.clone()));
-        }
-        let first = check_readback(&all, p);
-        if !is_reply(p) && first != Readback::Complete {
-            return None;
-        }
-        // Said once more, perhaps because nobody confirmed it. A new value for the same thing is
-        // still a mistake.
-        let known = |(by, a): &(String, Action)| {
-            *by == s.id
-                && a.name() != pending.action.name()
-                && check_readback(&a.readback(), p) == Readback::Complete
-        };
-        if first != Readback::Complete && self.st.accepted.iter().any(known) {
-            return None;
-        }
-        let owed = |items: &[Item]| -> Vec<Item> {
-            pending
-                .left
-                .iter()
-                .filter(|i| items.contains(i))
-                .cloned()
-                .collect()
-        };
-        let (result, left) = match first {
-            Readback::Complete => (Readback::Complete, vec![]),
-            Readback::Missing(m) => {
-                let left = owed(&m);
-                if left.is_empty() {
-                    (Readback::Complete, left)
-                } else {
-                    (Readback::Missing(left.clone()), left)
-                }
-            }
-            Readback::Wrong(wrong) => {
-                let rest: Vec<Item> = all.iter().filter(|i| !wrong.contains(i)).cloned().collect();
-                let mut left = wrong.clone();
-                if let Readback::Missing(m) = check_readback(&rest, p) {
-                    left.extend(owed(&m));
-                }
-                (Readback::Wrong(wrong), left)
-            }
-        };
-        Some(Verdict { result, left })
-    }
-
     /// Answers in order of preference.
     fn answer(&self, w: &World, s: &Station, p: &Parsed) -> Vec<Action> {
         use Intent as I;
@@ -494,12 +410,11 @@ impl Engine {
                 freq: h.to.freq,
             }];
         }
-        if let Some(v) = self.verdict(s, p) {
+        if let Some(v) = self.verdict(w, s, p) {
             let pending = self.st.pending.as_ref();
             let Some(pending) = pending else {
                 return vec![];
             };
-            let again = pending.failures >= 1;
             return match v.result {
                 // The clearance ended meanwhile; `apply` says so.
                 Readback::Complete if self.runway_permit(w, &pending.action).is_err() => vec![],
@@ -511,9 +426,7 @@ impl Engine {
                         .into_iter()
                         .collect()
                 }
-                _ if again => vec![pending.action.clone()],
-                Readback::Missing(_) => vec![Action::RequestReadback { items: v.left }],
-                Readback::Wrong(items) => vec![Action::CorrectReadback { items }],
+                _ => self.insist(pending, v),
             };
         }
         if is_reply(p) {
@@ -876,16 +789,4 @@ fn moves(intent: Intent) -> bool {
             | Intent::RequestRunwayCrossing
             | Intent::RequestVfrDeparture
     )
-}
-
-/// Answers rather than asks.
-fn is_reply(p: &Parsed) -> bool {
-    matches!(
-        p.intent,
-        Intent::Readback
-            | Intent::Acknowledge
-            | Intent::Affirm
-            | Intent::Negative
-            | Intent::Correction
-    ) || (p.intent == Intent::Unknown && !p.items.is_empty())
 }
