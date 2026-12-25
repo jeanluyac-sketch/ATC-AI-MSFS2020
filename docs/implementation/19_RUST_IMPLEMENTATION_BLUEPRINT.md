@@ -338,7 +338,7 @@ Biblioteca (testável sem janela) + `main.rs`.
 | `secrets` | Gerenciador de Credenciais do Windows (`CredWriteW`/`CredReadW`), nunca em arquivo nem em log |
 | (crate `atc-ui`) | janela: `run(model: ModelSource, commands: Sender<UiCommand>)` |
 
-Linha de comando: `atc-ai` (janela), `atc-ai --demo` (abre já no simulador de demonstração), `atc-ai --headless-demo [--scale N]` (voo completo sem janela nem voz, imprime a transcrição, código 0 se chegou ao estacionamento), `atc-ai --memory` (imprime memória própria e do processo de voz e sai).
+Linha de comando: `atc-ai` (janela), `--demo` (abre já no simulador de demonstração), `--headless-demo [--seed N] [--profile icao|faa|br] [--voice-loop]` (voo completo sem janela, o mais rápido possível; imprime a transcrição; código 0 se chegou ao estacionamento; com `--voice-loop`, cada fala da tripulação é sintetizada e reconhecida antes de entrar no motor), `--memory` (memória própria e do processo de voz), `--msfs-report [segundos]` (diagnóstico da ligação com o MSFS, só leitura), `--help`.
 
 Voz por estação: um resumo (`fnv1a`) do id da estação escolhe voz (10), velocidade (0,95 a 1,10) e tom (−5 % a +5 %, por reamostragem na reprodução); mesma estação, mesma voz, sempre.
 

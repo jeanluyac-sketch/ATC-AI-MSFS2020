@@ -287,7 +287,6 @@ Preferências citadas no master prompt são hipóteses a investigar, não decis�
 |---|---|---|
 | Navdata de terceiros instalado como pacote do simulador (Q-13) | R02 sugere aceitar com rótulo `TERCEIROS_NO_SIMULADOR` | Proprietário |
 | Risco do EULA do SDK, cláusula 1.7 (R-09) | — | Proprietário |
-
-Decididos ou propostos desde a pesquisa: banco de dados local (ADR-0018), tráfego externo e injeção (ADR-0019), STT, TTS e efeitos de rádio (ADR-0016), linguagem, runtime e UI (ADR-0014), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
 | Licença do projeto | — | Proprietário (ver `LICENSE-STATUS.md`) |
-| Sequência final das fases 1–9 | Sequência de referência do master prompt, seção 19.4 | Fase 0 — roadmap |
+
+Decididos desde a pesquisa: linguagem e plataforma (ADR-0020, no lugar do ADR-0014), janela (ADR-0024), STT e TTS (ADR-0021, no lugar dos itens 1 e 2 do ADR-0016; os efeitos de rádio continuam no ADR-0016), persistência da v0.1 (ADR-0022; o ADR-0018 está suspenso), ordem das fases (ADR-0023 e doc 17), tráfego externo e injeção (ADR-0019), extração (ADR-0007), uso da assinatura e abstração de provedores (ADR-0008), Arrival × Approach (ADR-0013), arquitetura orientada a eventos (ADR-0012).
