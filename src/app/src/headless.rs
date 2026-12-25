@@ -5,6 +5,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use crate::{say, warn};
 use atc_app::memory;
 use atc_app::session::{Deps, Heard, LocalVoice, Session, Voice};
 use atc_app::store::Store;
@@ -56,7 +57,9 @@ pub fn fly(o: &Options, data: Option<&Path>) -> Result<(), String> {
     while s.parked_at().is_none() && s.now() < LIMIT_S {
         s.step(t);
         let (all, lines) = s.lines_since(seen);
-        lines.iter().for_each(|l| println!("{}", line(l)));
+        for l in lines {
+            say(&line(l))?;
+        }
         seen = all;
         if s.relaying() {
             if waiting.get_or_insert_with(Instant::now).elapsed() > VOICE_WAIT {
@@ -70,13 +73,10 @@ pub fn fly(o: &Options, data: Option<&Path>) -> Result<(), String> {
         }
     }
     if o.voice_loop {
-        report(s.relayed());
+        report(s.relayed())?;
     }
     match s.parked_at().as_deref() {
-        Some("ZZBB") => {
-            println!("Voo completo: estacionado em ZZBB.");
-            Ok(())
-        }
+        Some("ZZBB") => say("Voo completo: estacionado em ZZBB."),
         Some(other) => Err(format!("O voo terminou no lugar errado: {other}.")),
         None => Err("O voo não terminou.".into()),
     }
@@ -94,12 +94,12 @@ pub fn line(l: &LogLine) -> String {
     format!("{:02}:{:02}  {who}: {}", t / 60, t % 60, l.text)
 }
 
-fn report(all: &[Heard]) {
+fn report(all: &[Heard]) -> Result<(), String> {
     let (mut first, mut again, mut failed) = (0, 0, BTreeSet::new());
-    println!("\nFalas que o reconhecedor entendeu diferente:");
+    say("\nFalas que o reconhecedor entendeu diferente:")?;
     for h in all {
         if !h.understood {
-            println!("  dito:   {}\n  ouvido: {}", h.said, h.heard);
+            say(&format!("  dito:   {}\n  ouvido: {}", h.said, h.heard))?;
             failed.insert(&h.said);
         } else if failed.remove(&h.said) {
             again += 1;
@@ -107,12 +107,12 @@ fn report(all: &[Heard]) {
             first += 1;
         }
     }
-    println!(
+    say(&format!(
         "Falas: {}. Entendidas de primeira: {first}. Exigiram repetição: {again}. Nunca \
          entendidas por inteiro: {}.",
         first + again + failed.len(),
         failed.len()
-    );
+    ))
 }
 
 /// Memory of this program and, when installed, of the voice process with a recogniser loaded.
@@ -120,14 +120,15 @@ pub fn memory(data: Option<&Path>) -> Result<(), String> {
     let show = |name: &str, u: memory::Usage| {
         let mb = |b: u64| b as f64 / 1e6;
         let (private, set) = (mb(u.private_bytes), mb(u.working_set_bytes));
-        println!("{name}: {private:.1} MB privados, {set:.1} MB em uso na RAM");
+        say(&format!(
+            "{name}: {private:.1} MB privados, {set:.1} MB em uso na RAM"
+        ))
     };
-    show("atc-ai", memory::own()?);
+    show("atc-ai", memory::own()?)?;
     let lang = Settings::default().profile.lang();
     let mut voice = LocalVoice::find(data, 90)?;
     if !voice.installed(lang) {
-        println!("atc-voice: voz não instalada");
-        return Ok(());
+        return say("atc-voice: voz não instalada");
     }
     voice.warm_up(lang);
     let start = Instant::now();
@@ -136,8 +137,7 @@ pub fn memory(data: Option<&Path>) -> Result<(), String> {
         sleep(Duration::from_millis(50));
     }
     let pid = voice.pid().ok_or("O programa de voz não abriu.")?;
-    show("atc-voice", memory::of(pid)?);
-    Ok(())
+    show("atc-voice", memory::of(pid)?)
 }
 
 /// Only listens. The same text goes to the terminal and to a file the user can send.
@@ -145,14 +145,12 @@ pub fn msfs_report(seconds: u32, data: Option<&Path>) -> Result<(), String> {
     let settings = data.map(|d| Store::open(d.into()).settings());
     let path = settings.and_then(|s| s.simconnect_path);
     let text = atc_sim::simconnect::report(path.as_deref().map(Path::new), seconds, &mut |p| {
-        eprintln!("{p}");
+        warn(p);
     });
-    println!("{text}");
+    let shown = say(&text);
     let file = data.ok_or("Não encontrei a pasta de dados.")?;
     std::fs::write(file.join("msfs-report.txt"), &text)
         .map_err(|_| "Não consegui gravar o relatório em arquivo.")?;
-    println!(
-        "Gravado em msfs-report.txt, na pasta de dados do aplicativo (%LOCALAPPDATA%\\ATC-AI)."
-    );
-    Ok(())
+    shown?;
+    say("Gravado em msfs-report.txt, na pasta de dados do aplicativo (%LOCALAPPDATA%\\ATC-AI).")
 }

@@ -3,9 +3,10 @@
 
 mod headless;
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -46,7 +47,7 @@ fn main() -> ExitCode {
     let mode = match parse(&args) {
         Ok(mode) => mode,
         Err(why) => {
-            eprintln!("{why}\n\n{HELP}");
+            warn(&format!("{why}\n\n{HELP}"));
             return ExitCode::from(2);
         }
     };
@@ -55,22 +56,31 @@ fn main() -> ExitCode {
         record_crashes(dir);
     }
     let ok = match mode {
-        Mode::Help => {
-            println!("{HELP}");
-            Ok(())
-        }
+        Mode::Help => say(HELP),
         Mode::Memory => headless::memory(dir.as_deref()),
         Mode::Report(seconds) => headless::msfs_report(seconds, dir.as_deref()),
         Mode::Headless(options) => headless::fly(&options, dir.as_deref()),
-        Mode::Window { demo } => window(demo),
+        Mode::Window { demo } => {
+            let _open = dir.as_deref().and_then(Running::start);
+            window(demo)
+        }
     };
     match ok {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("{why}");
+            warn(&why);
             ExitCode::FAILURE
         }
     }
+}
+
+/// Fails, instead of crashing, when nobody reads the output any more, as in `| head`.
+fn say(text: &str) -> Result<(), String> {
+    writeln!(std::io::stdout(), "{text}").map_err(|_| "A saída de texto foi fechada.".into())
+}
+
+fn warn(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
 }
 
 enum Mode {
@@ -138,8 +148,11 @@ fn parse(args: &[String]) -> Result<Mode, String> {
 type Slot = Arc<Mutex<Option<Arc<UiModel>>>>;
 
 fn window(demo: bool) -> Result<(), String> {
-    let mut store = Store::default_dir().map(Store::open);
-    let settings = store.as_mut().map(Store::settings).unwrap_or_default();
+    let mut store = Store::open_default();
+    let settings = store.settings_or(Settings {
+        profile: language::profile(),
+        ..Settings::default()
+    });
     let (commands, orders) = channel();
     let slot = Slot::default();
     let closing = Arc::new(AtomicBool::new(false));
@@ -160,7 +173,7 @@ fn window(demo: bool) -> Result<(), String> {
 
 fn serve(
     demo: bool,
-    store: Option<Store>,
+    store: Store,
     settings: Settings,
     orders: &Receiver<UiCommand>,
     slot: &Slot,
@@ -174,7 +187,7 @@ fn serve(
         voice: voice.ok().map(|v| Box::new(v) as _),
         audio: audio.ok().map(|a| Box::new(a) as _),
         ai: Some(AiDeps::default()),
-        store,
+        store: Some(store),
         ptt: Some(Ptt::start(settings.ptt_radio, settings.ptt_intercom)),
     };
     let mut session = if demo {
@@ -216,32 +229,88 @@ fn differs(old: &UiModel, new: &UiModel) -> bool {
     ticked || same_clock != *old
 }
 
-/// One line per crash in `falhas.log`: only our file name and line, because the message of a panic
-/// may quote what the user said and a full path tells the user's name.
-fn record_crashes(dir: &Path) {
+const CRASHES: &str = "falhas.log";
+
+/// One line in `falhas.log`.
+fn record_crash(dir: &Path, what: &str) {
     const MAX: u64 = 100_000;
-    let path = dir.join("falhas.log");
+    let path = dir.join(CRASHES);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        let version = env!("CARGO_PKG_VERSION");
+        let _ = writeln!(file, "{} versão {version} {what}", unix());
+    }
+}
+
+/// Only our file name and line, because the message of a panic may quote what the user said and a
+/// full path tells the user's name.
+fn record_crashes(dir: &Path) {
+    let dir = dir.to_path_buf();
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX) {
-            let _ = std::fs::remove_file(&path);
-        }
-        let file = OpenOptions::new().create(true).append(true).open(&path);
-        if let (Ok(mut file), Some(at)) = (file, info.location()) {
+        if let Some(at) = info.location() {
             let name = Path::new(at.file()).file_name().unwrap_or_default();
             let thread = thread::current();
-            let _ = writeln!(
-                file,
-                "{} versão {} falhou em {}:{} ({})",
-                unix(),
-                env!("CARGO_PKG_VERSION"),
+            let what = format!(
+                "falhou em {}:{} ({})",
                 name.to_string_lossy(),
                 at.line(),
                 thread.name().unwrap_or("?")
             );
+            record_crash(&dir, &what);
         }
         default(info);
     }));
+}
+
+/// A file that exists while the window is open. Found at the next start and held by nobody, it
+/// tells of an end that leaves no other trace: stack overflow, a kill or a power cut.
+struct Running(PathBuf, Option<File>);
+
+impl Running {
+    fn start(dir: &Path) -> Option<Self> {
+        for old in std::fs::read_dir(dir).ok()?.flatten() {
+            let ours = old.path().extension().is_some_and(|e| e == "aberto");
+            // Windows does not delete the one a living copy holds.
+            if ours && std::fs::remove_file(old.path()).is_ok() {
+                record_crash(dir, "a janela da vez anterior fechou sem terminar direito");
+            }
+        }
+        let path = dir.join(format!("{}.aberto", std::process::id()));
+        let mut options = OpenOptions::new();
+        let file = options
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .share_mode(0);
+        let file = file.open(&path).ok()?;
+        Some(Self(path, Some(file)))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.1 = None;
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[allow(unsafe_code)]
+mod language {
+    use atc_contracts::atc::Profile;
+    use windows::Win32::Globalization::GetUserDefaultUILanguage;
+
+    /// Phraseology of the first run: the Brazilian one when Windows speaks Portuguese.
+    pub fn profile() -> Profile {
+        const PORTUGUESE: u16 = 0x16;
+        // SAFETY: takes nothing and returns a number.
+        match unsafe { GetUserDefaultUILanguage() } & 0x3FF {
+            PORTUGUESE => Profile::DeceaPt,
+            _ => Profile::IcaoEn,
+        }
+    }
 }
 
 #[allow(unsafe_code)]
