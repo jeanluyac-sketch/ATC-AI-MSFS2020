@@ -14,7 +14,7 @@ use super::deps::{Install, Voice};
 use super::{MAX_VOICE_SCALE, Session};
 use crate::audio::{AudioClip, AudioEvent, Radio};
 use crate::ptt::PttEvent;
-use crate::speakable::speakable;
+use crate::speakable::{speakable, with_pauses};
 
 /// Below this the transmission does not go out. An unknown request never gets over 0.3.
 const MIN_CONFIDENCE: f32 = 0.5;
@@ -79,6 +79,8 @@ pub(super) struct Talk {
     mic_failed: bool,
     /// An instruction was waiting for its readback at the last look.
     owed: bool,
+    /// The last call of the crew that a voice said, written.
+    pub(super) crew_said: String,
     pub(super) relay: Option<Relay>,
 }
 
@@ -410,8 +412,9 @@ impl Session {
         let radio = self.scene.radios.com.iter().find(|r| r.index == com);
         self.write(who, radio.map(|r| r.active), text);
         if voiced {
+            let words = self.crew_words(text);
             self.enqueue(Speech {
-                text: speakable(text, self.profile, self.callsign().as_ref()),
+                text: words,
                 lang: self.profile.lang(),
                 who: PM.into(),
                 station: None,
@@ -614,9 +617,19 @@ impl Session {
         self.talk.relay.as_ref().map_or(&[], |r| &r.heard)
     }
 
+    /// The same call again means that the controller did not understand it: slower this time.
+    fn crew_words(&mut self, text: &str) -> String {
+        let words = speakable(text, self.profile, self.callsign().as_ref());
+        if self.talk.crew_said == text {
+            return with_pauses(&words);
+        }
+        self.talk.crew_said = text.into();
+        words
+    }
+
     pub(super) fn relay(&mut self, text: String) {
         let id = self.next_id();
-        let spoken = speakable(&text, self.profile, self.callsign().as_ref());
+        let spoken = self.crew_words(&text);
         let (voice, speed, _) = voice_of(PM);
         let lang = self.profile.lang();
         if let (Some(v), Some(relay)) = (&mut self.deps.voice, &mut self.talk.relay) {

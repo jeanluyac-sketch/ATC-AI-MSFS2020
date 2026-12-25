@@ -30,6 +30,59 @@ pub fn speakable(text: &str, profile: Profile, callsign: Option<&Callsign>) -> S
     out.join(" ")
 }
 
+/// The words of `speakable` said again after "say again": a pause before each number and between
+/// pairs of digits, because the recognisers lose a digit said twice in a row.
+pub fn with_pauses(spoken: &str) -> String {
+    let words: Vec<&str> = spoken.split_whitespace().collect();
+    let digit = |w: &&&str| DIGITS.contains(&w.trim_end_matches([',', '.']));
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut i = 0;
+    while i < words.len() {
+        // A comma inside ends the number.
+        let mut n = words[i..].iter().take_while(digit).count();
+        if let Some(end) = words[i..i + n].iter().position(|w| w.ends_with([',', '.'])) {
+            n = end + 1;
+        }
+        if n == 0 {
+            out.push(words[i].into());
+            i += 1;
+            continue;
+        }
+        let named = i > 0 && VALUES.contains(&words[i - 1].to_lowercase().as_str());
+        if named && let Some(name) = out.last_mut() {
+            name.push(',');
+        }
+        let same = |k: usize| words[i + k] == words[i + k + 1].trim_end_matches([',', '.']);
+        for k in 0..n {
+            let pause = k + 1 < n && if named && n == 4 { k == 1 } else { same(k) };
+            out.push(format!("{}{}", words[i + k], if pause { "," } else { "" }));
+        }
+        i += n;
+    }
+    out.join(" ")
+}
+
+/// Words that a number follows directly.
+const VALUES: [&str; 12] = [
+    "runway",
+    "heading",
+    "squawk",
+    "squawking",
+    "qnh",
+    "altimeter",
+    "pista",
+    "proa",
+    "acione",
+    "acionando",
+    "ajuste",
+    "transponder",
+];
+
+const DIGITS: [&str; 23] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "niner", "um",
+    "uno", "dois", "três", "quatro", "cinco", "seis", "meia", "sete", "oito", "nove", "tree",
+];
+
 fn word(w: &str, altitude: bool, profile: Profile) -> String {
     let lang = profile.lang();
     let pt = lang == Lang::Pt;
@@ -168,12 +221,43 @@ mod tests {
                 "Suba para 5500 pés, acione 5767, frequência 119.100, ZZ-DMO",
             ),
             (Profile::DeceaPt, "Desça para 3200 pés, ajuste 1009, ZZ-DMO"),
+            (Profile::DeceaPt, "Pista 15, ajuste 1011, proa 220, ZZ-DMO"),
+            (Profile::IcaoEn, "Runway 33L, QNH 1011, squawk 5533, ZZ-DMO"),
+            (Profile::IcaoEn, "Cleared to land runway 33, ZZ-DMO"),
+            (Profile::IcaoEn, "Turn right heading 055, ZZ-DMO"),
+            (Profile::DeceaPt, "Curva à direita, proa 055, ZZ-DMO"),
         ];
         for (profile, text) in texts {
             let said = speakable(text, profile, Some(&cs));
             let of = |t: &str| parse(t, profile.lang(), &ctx);
             assert_eq!(of(&said).items, of(text).items, "{said}");
             assert_eq!(of(&said).callsign, of(text).callsign, "{said}");
+            let slow = with_pauses(&said);
+            assert_eq!(of(&slow).items, of(text).items, "{slow}");
+            assert_eq!(of(&slow).callsign, of(text).callsign, "{slow}");
+        }
+    }
+
+    #[test]
+    fn said_again_the_numbers_come_in_groups() {
+        for (once, again) in [
+            ("Pista um cinco", "Pista, um cinco"),
+            ("QNH one zero one one", "QNH, one zero, one one"),
+            (
+                "heading zero five five, Zulu",
+                "heading, zero five, five, Zulu",
+            ),
+            ("runway three three, Zulu", "runway, three, three, Zulu"),
+            (
+                "Aurora Tower one one niner decimal one",
+                "Aurora Tower one, one niner decimal one",
+            ),
+            (
+                "climb to one zero thousand feet",
+                "climb to one zero thousand feet",
+            ),
+        ] {
+            assert_eq!(with_pauses(once), again);
         }
     }
 }

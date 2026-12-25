@@ -298,6 +298,7 @@ impl Session {
         self.scale = 1.0;
         self.owed = 0.0;
         self.for_pm.clear();
+        self.talk.crew_said.clear();
         self.for_bridge.clear();
         self.sim_plan = None;
         self.asked.clear();
