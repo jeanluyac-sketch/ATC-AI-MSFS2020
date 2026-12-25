@@ -68,6 +68,7 @@ Lista de referência do master prompt (seção 20); pode ser ampliada. Os arquiv
 | 17 | `17_IMPLEMENTATION_ROADMAP.md` | Fases, gates e dependências | `docs/implementation/` | v1 |
 | 18 | `18_MULTI_AGENT_WORKPLAN.md` | Orquestração e prompts de delegação | `docs/implementation/` | v1 |
 | — | `19_RUST_IMPLEMENTATION_BLUEPRINT.md` | Planta do código da v0.1 | `docs/implementation/` | v0.1 |
+| — | `20_V02_BLUEPRINT.md` | Planta da v0.2, sem o simulador | `docs/implementation/` | v0.2 |
 | 19 | Decisões arquiteturais | ADRs | `docs/ARCHITECTURAL_DECISIONS.md` | ADR-0001 a 0024 |
 | 20 | Riscos e questões em aberto | Riscos, incertezas | `docs/RISKS_AND_OPEN_QUESTIONS.md` | Inicial |
 | — | Rastreabilidade | IDs e matriz | `docs/REQUIREMENTS_TRACEABILITY.md` | Matriz preenchida (577 IDs) |

@@ -280,6 +280,15 @@ Toda decisão marcada "validar no simulador" precisa ser confirmada na Fase 1 ou
 - **Justificativa:** cerca de um nono da memória e nenhum uso da GPU, que é do simulador.
 - **Consequências:** licença "Royalty-free Desktop, Mobile, and Web Applications License 2.0" da Slint: gratuita, exige o componente `AboutSlint` numa tela "Sobre" acessível pelo menu principal. Compilar a janela do zero leva perto de 9 minutos na máquina de desenvolvimento.
 
+## ADR-0025 — v0.2 construída sem o simulador real
+
+- **Estado:** aprovada (arquiteto-chefe, 2026-12-25), a pedido da executora: ela tem o MSFS 2020, ainda não consegue testar dentro do jogo e pediu para levar o projeto até o máximo possível sem isso. O proprietário pode revogar no Pull Request.
+- **Contexto:** o doc 17 §4A mandava fazer o protocolo P1 no simulador antes de novas funções. Sem data para isso, o projeto ficaria parado.
+- **Alternativas:** esperar o simulador; só corrigir defeitos; construir o que o simulador de demonstração consegue provar.
+- **Decisão:** a terceira, conforme o doc 20. O primeiro pacote é um gravador dos pacotes crus da `SimConnect.dll`, para que uma visita de minutos ao jogo permita achar e corrigir erros de leitura aqui, sem o jogo. O que depende do simulador nasce desligado no modo MSFS ou marcado como não verificado.
+- **Justificativa:** a maior parte dos requisitos em aberto (tráfego e sequência, STAR, velocidade, esperas, táxi passo a passo, listas de verificação, retomada) é regra do motor, e se prova no simulador de demonstração.
+- **Consequências:** cresce o volume de código que o MSFS real pode desmentir (R-11). Nenhum gate do doc 17 é dado como cumprido. Gravações contêm conteúdo do simulador e a posição do voo: ficam no computador do usuário e nunca vão para o repositório.
+
 ## Decisões pendentes (ainda sem ADR)
 
 Preferências citadas no master prompt são hipóteses a investigar, não decisões.

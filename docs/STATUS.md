@@ -47,19 +47,24 @@ Uma linha por entregável, feito e commitado antes de ser dado como concluído. 
 |---|---|---|---|
 | 1 | Decisões da v0.1 (ADR-0020 a 0024) e planta do código (doc 19) | concluído | `5598e21`, `1139b5b`, `66f32b8` |
 | 2 | Contratos, permissões e aeroporto | concluído | `05139f0`, `31f6a97`, `b5d91de` |
-| 3 | Fraseologia e entendimento | em correção | `8710550`, `cb6f43c` |
+| 3 | Fraseologia e entendimento | concluído | `8710550`, `cb6f43c`, `bc8fe7a` |
 | 4 | Simulador de demonstração | concluído | `948d014`, `609fe10` |
 | 5 | Ligação com o MSFS (imitação) e `--msfs-report` | concluído; **falta o simulador real** | `d626963`, `b34060a` |
-| 6 | Motor dos controladores e copiloto | em correção | `b5d91fb`, `32387b7` |
+| 6 | Motor dos controladores e copiloto | concluído | `b5d91fb`, `32387b7`, `1f4cf95` |
 | 7 | Voz: programa separado, download e autoteste | concluído | `72ad6c8`, `4a7e5b1` |
 | 8 | Janela | concluído | `45b5cec`, `99115fa` |
 | 9 | Programa principal: som, botões de falar, IA, gravação, sessão | concluído | `9de6a90`, `bda90e2` |
-| 10 | Voo completo por voz sintética | concluído em inglês; **em correção em português** | `00d03c1`, `1a535ac`, `c355c69` |
+| 10 | Voo completo por voz sintética | concluído em inglês internacional e português (um voo cada); repetir FAA na rodada final | `00d03c1`, `1a535ac`, `bc8fe7a` |
 | 11 | Documentação e empacotamento | concluído | ver `git log -- README.md docs tools` |
 | 12 | Medir memória e processador com o app completo; preencher o README | **a fazer** | — |
 | 13 | Rodada final: testes, clippy, fmt, release e pacote sobre o mesmo commit | **a fazer** | — |
 | 14 | Publicar a branch e abrir o Pull Request | **a fazer** | — |
-| 15 | Roteiro no MSFS 2020 real | **a fazer**; exige um computador com o simulador | — |
+| 15 | Roteiro no MSFS 2020 real | **a fazer**; a executora tem o simulador, mas ainda não consegue testar dentro do jogo. Não esperar por isto | — |
+| 16 | v0.2: contratos novos e conferência automática (doc 20, onda 0) | **a fazer**, depois do item 14 | — |
+| 17 | v0.2: gravador do simulador, tráfego simulado, frases, som (onda 1) | **a fazer** | — |
+| 18 | v0.2: motor com tráfego, radar completo e táxi passo a passo; copiloto (onda 2) | **a fazer** | — |
+| 19 | v0.2: retomar voo, relatório do voo, janela (onda 3) | **a fazer** | — |
+| 20 | v0.2: testes independentes, correções e Pull Request (onda 4) | **a fazer** | — |
 
 ## O que falta para chamar a v0.1 de utilizável com o MSFS
 
@@ -72,7 +77,7 @@ Fora da v0.1 por decisão (doc 19 §1): injeção de tráfego, cartas, extraçã
 
 ## Bloqueios
 
-1. **O MSFS 2020 não está instalado na máquina de desenvolvimento** (ADR-0023).
+1. **Ainda não dá para testar dentro do MSFS 2020.** Não foi achado na máquina de desenvolvimento (ADR-0023); a executora tem o simulador, mas em 2026-12-25 não conseguia testar no jogo e pediu para levar o projeto até onde der sem ele (ADR-0025).
 2. **Limite de uso da conta Claude**: interrompe os agentes. Por isso os checkpoints curtos. Enquanto a branch não for publicada, o trabalho só existe nesta máquina.
 
 ## Testes

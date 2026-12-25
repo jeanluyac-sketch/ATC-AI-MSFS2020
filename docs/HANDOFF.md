@@ -7,7 +7,7 @@ Escrito para uma sessão ou conta Claude que **não tem acesso** a nenhuma conve
 - **Produto:** controlador de tráfego aéreo virtual e copiloto para o Microsoft Flight Simulator 2020. Programa de Windows, em Rust, com voz local.
 - **Momento:** a v0.1 está programada e passa por correções. Funciona na demonstração; **nunca foi testada com o MSFS real**. O painel é [STATUS.md](STATUS.md).
 - **Repositório único e público:** `https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020`, de `jeanluyac-sketch`. Quem publica é a executora, com a própria conta (`Rebeca-Franklin`, permissão Write). Ninguém compartilha senhas.
-- **Ambientes:** a sessão na nuvem serve para documentação; compilar e testar pede Windows; o teste com o simulador pede um computador com o MSFS 2020, que a máquina de desenvolvimento não tem.
+- **Ambientes:** a sessão na nuvem serve para documentação; compilar e testar pede Windows; o teste com o simulador pede um computador com o MSFS 2020; a executora tem o simulador, mas ainda não consegue testar nele (ADR-0025).
 - A dona do projeto é leiga em programação: documentos para ela em português simples; comentários de código em inglês.
 
 ## Leitura obrigatória antes de começar

@@ -127,7 +127,7 @@ A v0.1 atravessa as Fases 1 a 7 no mínimo para um voo completo (ADR-0023). **Ne
 | 8 Tráfego | leitura do tráfego do simulador; pista ocupada e aviso de tráfego | tráfego externo, injeção, sequenciamento e separação |
 | 9 Refinamento | empacotamento em zip; primeira medição da voz | medir o app completo; escolha de vozes; outros provedores de IA; assinatura digital |
 
-**Ordem recomendada a partir daqui:** (1) protocolo P1 no simulador real; (2) correções que ele revelar; (3) o que falta das Fases 3 a 5; (4) as demais, com aprovação do proprietário.
+**Ordem a partir daqui (ADR-0025):** (1) tudo o que o simulador de demonstração consegue provar, conforme o [doc 20](20_V02_BLUEPRINT.md); (2) protocolo P1 no simulador real, assim que alguém puder abri-lo, usando o gravador do doc 20; (3) correções que ele revelar; (4) as demais fases, com aprovação do proprietário.
 
 ## 5. Dependências entre fases
 
