@@ -39,22 +39,21 @@ Nenhuma delas impede experimentar a demonstração.
 | 11 | Opção paga de tráfego (US$ 10/mês) | ADR-0019, item 5 | Só interessa à Fase 8 |
 | 12 | Autorizar a publicação de uma versão para baixar | — | Hoje não há nenhuma. O pacote é gerado por `tools/package.ps1` |
 
-## Checkpoint 2026-12-25 17:41
+## Checkpoint 2026-12-25 18:55
 
-Parado a pedido da executora, antes de a cota de uso acabar. Retorno agendado para as 18h01.
+Pausado a pedido da executora, que também pediu para publicar a branch como está. O Pull Request vai como **rascunho**: a rodada de correções não terminou e a conferência geral não foi repetida.
 
-**Em que ponto está:** rodada de correções dos testes finais. O que ela corrige: cotejamento errado aceito (`src/phrase/tests/readback_bugs.rs`), autorização pendente ignorada, laço sem saída (`--voice-loop --profile icao --seed 2`), clippy em `src/contracts/src/atc.rs:737`, "Aceitar" às cegas no compacto, tela inicial vazia com escala de 150 %, recuperação da voz após suspensão do Windows.
+**Última conferência completa:** commit `1b39fcd` (472 testes, 18 de 18 voos por texto). O que veio depois só foi testado por partes, por quem escreveu.
 
 | Parte | Pastas | Situação |
 |---|---|---|
-| Fraseologia | `src/phrase`, `src/app/src/speakable.rs` | código em escrita, **não commitado e não testado** (arquivo novo `motion.rs`) |
-| Motor | `src/engine`, `src/contracts` | código em escrita, **não commitado e não testado** (arquivo novo `src/engine/src/readback.rs`) |
-| Janela | `src/ui`, `src/contracts/src/ui.rs` | código em escrita, **não commitado e não testado** |
-| Sessão | `src/app` | código em escrita, **não commitado e não testado** |
+| Fraseologia | `src/phrase` | ação a mais ou a menos nunca é aceita (`4bb3bb9`) |
+| Copiloto repete com pausas | `src/app` (`speakable.rs`, `talk.rs`) | código no lugar, **testes não rodados**; falta medir com `--voice-loop`, `icao --seed 2` e `br --seed 2` |
+| Motor | `src/engine`, `src/contracts` | nada avança com cotejamento pendente; escada de confirmação (`7ae0d22`, `7082ca9`, `abe33ad`). Falta clippy e os testes do app contra este motor |
+| Janela | `src/ui` | quarta rodada commitada (`88dfbc2`, `95fc1ed`). Falta a prova no app real, nas quatro escalas |
+| Sessão | `src/app` | concluída (`6acc729`, `035a917`, `c571fb1`), 109 testes |
 
-O trabalho não commitado continua na pasta e tem cópia local em `refs/checkpoints/2026-12-25-1741`. **Não publicar a branch** antes de esta rodada passar nos testes.
-
-**Depois:** repetir a conferência geral (item 13), pôr as medidas no README (item 12), gerar o pacote, publicar e abrir o Pull Request (item 14), e só então a v0.2 (doc 20).
+**Para retomar:** (1) terminar os três itens acima; (2) repetir a conferência geral num único commit (item 13); (3) pôr as medidas no README (item 12); (4) gerar o pacote; (5) tirar o Pull Request de rascunho; (6) começar a v0.2 (doc 20).
 
 ## Fila de tarefas (checkpoints)
 
@@ -75,7 +74,7 @@ Uma linha por entregável, feito e commitado antes de ser dado como concluído. 
 | 11 | Documentação e empacotamento | concluído | ver `git log -- README.md docs tools` |
 | 12 | Medir memória e processador com o app completo; preencher o README | medido em `1b39fcd` (app até 14 MB, voz até 324 MB falando, zero depois de 90 s calada); falta pôr no README | — |
 | 13 | Rodada final: testes, clippy, fmt, release e pacote sobre o mesmo commit | **em andamento**: 472 testes passam, 18 de 18 voos por texto; achou cotejamento errado aceito, laço sem saída no `icao --seed 2` e clippy vermelho (`2de1394`). Em correção; repetir depois | `2de1394` |
-| 14 | Publicar a branch e abrir o Pull Request | **a fazer** | — |
+| 14 | Publicar a branch e abrir o Pull Request | branch publicada em 2026-12-25, Pull Request em rascunho; ver "Branches e Pull Requests" | — |
 | 15 | Roteiro no MSFS 2020 real | **a fazer**; a executora tem o simulador, mas ainda não consegue testar dentro do jogo. Não esperar por isto | — |
 | 16 | v0.2: contratos novos (doc 20, onda 0). A conferência automática foi antecipada e só será provada no primeiro Pull Request | contratos **a fazer**, depois do item 14 | `1125277` |
 | 17 | v0.2: gravador do simulador, tráfego simulado, frases, som (onda 1) | **a fazer** | — |
@@ -95,7 +94,7 @@ Fora da v0.1 por decisão (doc 19 §1): injeção de tráfego, cartas, extraçã
 ## Bloqueios
 
 1. **Ainda não dá para testar dentro do MSFS 2020.** Não foi achado na máquina de desenvolvimento (ADR-0023); a executora tem o simulador, mas em 2026-12-25 não conseguia testar no jogo e pediu para levar o projeto até onde der sem ele (ADR-0025).
-2. **Limite de uso da conta Claude**: interrompe os agentes. Por isso os checkpoints curtos. Enquanto a branch não for publicada, o trabalho só existe nesta máquina.
+2. **Limite de uso da conta Claude**: interrompe os agentes. Por isso os checkpoints curtos. A branch foi publicada em 2026-12-25; faça push a cada checkpoint.
 
 ## Testes
 
@@ -108,7 +107,7 @@ A matriz requisito → módulo → teste está em [REQUIREMENTS_TRACEABILITY.md]
 ## Branches e Pull Requests
 
 - `main`: `6daeddf`, com os PRs [#1](https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/1) (bootstrap) e [#2](https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/2) (Fase 0) integrados pelo proprietário em 2026-12-15.
-- `phase-1/rust-app`: local, criada depois da Fase 0. Sem Pull Request.
+- `phase-1/rust-app`: publicada em 2026-12-25, com Pull Request em rascunho para `main`.
 - Nenhum push direto em `main`. O merge é do proprietário.
 
 ## Decisões aprovadas
