@@ -183,7 +183,7 @@ fn log(lines: &[(f64, Speaker, &str)]) -> Vec<LogLine> {
 
 fn idle() -> UiModel {
     UiModel {
-        inputs: vec!["Microfone (USB)".into(), "Headset".into()],
+        inputs: vec!["Grupo de microfones do computador (Tecnologia de som inteligente para microfones digitais)".into(), "Headset".into()],
         outputs: vec!["Alto-falantes".into(), "Headset".into()],
         memory: MemoryUse {
             app_mb: 8.0,
@@ -228,6 +228,7 @@ fn taxi() -> UiModel {
         },
         demo: true,
         time_scale: 4.0,
+        clock_held: true,
         callsign: "N123AB".into(),
         airport: Some("ZZAA".into()),
         phase: Phase::TaxiOut,
