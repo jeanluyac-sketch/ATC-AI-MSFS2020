@@ -323,6 +323,8 @@ pub enum UiCommand {
     SetTimeScale(f64),
     StartDemo,
     UseMsfs,
+    /// Drop the current flight and go back to `Conn::Idle`.
+    EndFlight,
     SaveSettings(Box<Settings>),
     SetApiKey(ApiKey),
     ClearApiKey,

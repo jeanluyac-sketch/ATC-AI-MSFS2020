@@ -131,6 +131,7 @@ impl Session {
             }
             UiCommand::StartDemo => self.start_demo(),
             UiCommand::UseMsfs => self.use_msfs(),
+            UiCommand::EndFlight => self.begin(Link::None),
             UiCommand::SaveSettings(new) => self.save_settings(*new),
             UiCommand::SetApiKey(key) => self.set_key(Some(key)),
             UiCommand::ClearApiKey => self.set_key(None),
