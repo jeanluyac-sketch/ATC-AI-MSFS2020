@@ -537,15 +537,16 @@ component StepCard inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
             alignment: center;
-            Heading { text: "AGORA"; color: T.amber; font-size: T.f(10); }
-            Txt { text: App.step-title; font-weight: 700; font-size: T.f(15); wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: T.f(8);
+                Heading { text: "AGORA"; color: T.amber; font-size: T.f(11); }
+                Txt { text: App.step-title; font-weight: 700; font-size: T.f(15); wrap: word-wrap; horizontal-stretch: 1; }
+            }
             if App.step-detail != "": Txt {
                 text: App.step-detail;
                 font-size: T.f(12);
                 color: App.step-button == "" ? T.dim : T.text;
                 wrap: word-wrap;
-                overflow: elide;
-                max-height: T.f(34);
             }
         }
         if App.step-button != "": VerticalLayout {
@@ -661,7 +662,8 @@ component Bottom inherits VerticalLayout {
     HorizontalLayout {
         height: T.f(82);
         spacing: T.f(6);
-        StepCard { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; }
+        // The phrase to repeat can take three lines.
+        StepCard { horizontal-stretch: 2; preferred-width: 1px; min-width: 0px; }
         if App.cues.length > 0: Cues { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; }
     }
     Talk { }
