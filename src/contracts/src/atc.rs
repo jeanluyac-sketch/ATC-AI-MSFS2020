@@ -548,10 +548,11 @@ mod tests {
         use Item as I;
         let r = || "27L".to_string();
         let rwy = |v| vec![I::Runway(r()), I::Clearance(v)];
-        let altimeter = Some(Altimeter {
+        let qnh = Altimeter {
             hpa: 1013,
             inhg_x100: 2992,
-        });
+        };
+        let altimeter = Some(qnh);
         let wind = Some(Wind {
             dir_mag: 270,
             kt: 8,
@@ -734,7 +735,7 @@ mod tests {
                     runway: r(),
                     altimeter,
                 },
-                vec![I::Altimeter(altimeter.unwrap())],
+                vec![I::Altimeter(qnh)],
                 false,
             ),
             (
