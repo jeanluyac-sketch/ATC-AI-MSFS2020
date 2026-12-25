@@ -16,6 +16,8 @@ pub struct UiModel {
     pub conn: Conn,
     pub demo: bool,
     pub time_scale: f64,
+    /// The faster clock went back to 1x because it is the turn of the pilot.
+    pub clock_held: bool,
     pub callsign: String,
     pub aircraft: Option<AircraftSummary>,
     pub airport: Option<String>,
@@ -54,6 +56,7 @@ impl Default for UiModel {
             conn: Conn::Idle,
             demo: false,
             time_scale: 1.0,
+            clock_held: false,
             callsign: String::new(),
             aircraft: None,
             airport: None,
@@ -279,6 +282,10 @@ pub enum UiCommand {
     RefreshDevices,
     /// Download the voice files of a language.
     InstallVoice(Lang),
+    /// The text field started (`true`) or stopped having something written.
+    Typing(bool),
+    /// Delete the conversations saved on this computer.
+    ClearHistory,
     SendText {
         kind: PttKind,
         text: String,
@@ -367,6 +374,20 @@ pub struct Settings {
     pub transition_alt_ft: Option<i32>,
     pub simconnect_path: Option<String>,
     pub voice_idle_s: u32,
+    /// Keep the conversation of each flight on this computer; the sound is never kept.
+    pub save_history: bool,
+    /// Where the window was; `None` until it is known.
+    pub window: Option<WindowPlace>,
+}
+
+/// Outer corner and inner size of the window when not maximised, in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
 }
 
 impl Default for Settings {
@@ -389,6 +410,8 @@ impl Default for Settings {
             transition_alt_ft: None,
             simconnect_path: None,
             voice_idle_s: 90,
+            save_history: false,
+            window: None,
         }
     }
 }
