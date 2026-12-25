@@ -42,7 +42,7 @@ pub struct Bench {
     pub all: Vec<Output>,
     carried: Vec<Output>,
     /// Instruction whose answer is owed.
-    owed: Option<Action>,
+    pub owed: Option<Action>,
 }
 
 impl Bench {

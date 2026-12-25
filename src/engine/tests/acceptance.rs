@@ -1068,6 +1068,7 @@ fn random_flight(seed: u64) {
                         }
                     }
                     b.engine = e;
+                    b.owed = b.engine.view().pending;
                 }
             }
             28 => {

@@ -357,6 +357,8 @@ impl Engine {
                 st.held = false;
                 out.push(Output::Alert(Alert::Emergency(Emergency::None)));
             }
+            // Said to somebody else, it refuses nothing.
+            Intent::Unable if st.pending.as_ref().is_some_and(|x| x.station.id != s.id) => {}
             Intent::Unable => {
                 st.hold_off = now + 60.0;
                 st.ready = false;

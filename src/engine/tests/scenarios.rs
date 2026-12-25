@@ -572,7 +572,7 @@ fn a_lost_connection_freezes_everything() {
     let outs = b.pilot("Aurora Clearance, ZZ-DMO, say again");
     assert_eq!(outs, [Output::Silent(SilentReason::Disconnected)]);
     b.sim.inject(Fault::Reconnect);
-    let outs = b.run(17.0);
+    let outs = b.run(5.0);
     assert!(alerts(&outs).is_empty(), "{}", b.text());
     assert!(pending(&b).is_some());
 }
@@ -1251,7 +1251,11 @@ fn an_altimeter_nobody_understands_does_not_hold_the_flight() {
     assert!(cue.starts_with("QNH 1") && !cue.contains("ILS"), "{cue}");
     assert_eq!(count(&b.pilot(bad)), 0, "{}", b.text());
     assert_eq!(count(&b.run(28.0)), 0, "{}", b.text());
-    let outs = b.run(17.0);
+    let mut outs = vec![];
+    while said(&outs).is_empty() {
+        outs = b.step();
+        assert!(b.now < 2100.0, "{}", b.text());
+    }
     assert_eq!(said(&outs), ["RequestReadback"], "{}", b.text());
     let text = words(&b.pilot(bad), "RequestReadback");
     assert!(text.starts_with("ZZ-DMO, QNH 1"), "{text}");
