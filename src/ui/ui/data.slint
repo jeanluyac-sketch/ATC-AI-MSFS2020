@@ -29,6 +29,8 @@ export struct LabelData { x: length, y: length, text: string }
 export struct ShapeData { x: length, y: length, commands: string }
 
 export global App {
+    /// Flips to redraw the whole window.
+    in-out property <bool> repaint;
     in property <string> version;
     in property <[string]> voice-credits;
     /// 0 nothing chosen, 1 connecting, 2 connected, 3 lost.
@@ -36,6 +38,7 @@ export global App {
     in property <string> conn-text;
     in property <bool> demo;
     in property <float> time-scale: 1;
+    in property <bool> clock-held;
     in property <string> callsign;
     in property <string> airport;
     in property <string> phase;
@@ -47,6 +50,8 @@ export global App {
     in property <[StripData]> old-strips;
     in property <[RadioData]> radios;
     in property <string> active-name;
+    /// Radios on a frequency shared by several stations.
+    in property <int> asking;
     in property <string> next-name;
     in property <string> next-freq;
     in property <bool> next-tuned;
@@ -66,7 +71,14 @@ export global App {
     in property <string> memory;
     in property <string> ai;
     in property <string> plan;
-    in property <string> pending-item;
+    /// What to do now; `step-button` is empty when there is nothing to press.
+    in property <string> step-title;
+    in property <string> step-detail;
+    in property <string> step-button;
+    /// 0 map, 1 flight.
+    in-out property <int> view;
+    /// What is being typed; shared by every layout.
+    in-out property <string> draft;
 
     in property <bool> has-aircraft;
     in property <string> dest-nm;
@@ -114,6 +126,8 @@ export global App {
     callback toggle-compact();
     callback ptt-down(bool);
     callback ptt-up(bool);
+    callback do-step();
+    callback typing(bool);
     callback send(bool, string);
     callback repeat();
     callback tune-standby(int, string) -> bool;
@@ -149,7 +163,10 @@ export global Cfg {
     in-out property <bool> plan-ifr;
     in-out property <string> plan-cruise;
 
+    in-out property <bool> save-history;
+
     callback save();
+    callback clear-history();
     callback set-pm-level(int);
     /// Button being captured by the application: 0 none, 1 radio, 2 intercom.
     in-out property <int> capturing;

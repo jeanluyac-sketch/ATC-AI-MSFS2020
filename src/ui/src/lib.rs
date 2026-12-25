@@ -2,6 +2,8 @@
 
 mod format;
 mod map;
+mod place;
+mod step;
 
 // The generated code needs lints the workspace denies.
 #[allow(unsafe_code, clippy::all)]
@@ -20,12 +22,14 @@ use atc_contracts::geo::distance_nm;
 use atc_contracts::sim::{FlightPlan, FlightRules};
 use atc_contracts::ui::{
     AircraftSummary, ApiKey, ItemCheck, MapModel, MapOverlay, PttBinding, PttKind, Settings, Strip,
-    StripState, UiCommand, UiModel, UiRadio, UiStation,
+    StripState, UiCommand, UiModel, UiRadio, UiStation, WindowPlace,
 };
 use generated::*;
+use place::Placer;
 use slint::{
     ComponentHandle, LogicalSize, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
 };
+use step::Step;
 
 /// Credits of the voices, one paragraph each, shown in "Sobre"; same content as `CREDITOS.txt` of `atc-voice`.
 pub const VOICE_CREDITS: &[&str] = &[
@@ -42,8 +46,8 @@ const VOICE_MB_PT: u32 = 226;
 
 const FULL: LogicalSize = LogicalSize::new(1180.0, 740.0);
 /// Below this the window shows the compact layout, as in `main.slint`.
-const FULL_MIN: LogicalSize = LogicalSize::new(900.0, 600.0);
-const COMPACT: LogicalSize = LogicalSize::new(420.0, 150.0);
+const NARROW_MIN: LogicalSize = LogicalSize::new(560.0, 480.0);
+const COMPACT: LogicalSize = LogicalSize::new(420.0, 190.0);
 
 /// Shows the window until the user closes it.
 ///
@@ -53,8 +57,13 @@ pub fn run(
     commands: Sender<UiCommand>,
     settings: Settings,
 ) -> Result<(), String> {
-    let (window, _timer) = open(source, commands, settings).map_err(|e| e.to_string())?;
-    window.run().map_err(|e| e.to_string())
+    let (window, _timer, state) =
+        open(source, commands, settings, true).map_err(|e| e.to_string())?;
+    let done = window.run().map_err(|e| e.to_string());
+    if let Some(placer) = &state.placer {
+        state.save_place(placer.unsaved());
+    }
+    done
 }
 
 /// Renders the window once and returns width, height and RGBA pixels; for the preview example.
@@ -66,7 +75,8 @@ pub fn snapshot(
     size: Option<(f32, f32)>,
 ) -> Result<(u32, u32, Vec<u8>), String> {
     let (commands, _keep) = std::sync::mpsc::channel();
-    let (window, _timer) = open(source, commands, settings).map_err(|e| e.to_string())?;
+    let (window, _timer, _state) =
+        open(source, commands, settings, false).map_err(|e| e.to_string())?;
     window.global::<App>().set_page(page);
     if let Some((w, h)) = size {
         window.window().set_size(LogicalSize::new(w, h));
@@ -89,23 +99,26 @@ fn open(
     mut source: impl FnMut() -> Option<Arc<UiModel>> + 'static,
     commands: Sender<UiCommand>,
     settings: Settings,
-) -> Result<(MainWindow, Timer), slint::PlatformError> {
+    placed: bool,
+) -> Result<(MainWindow, Timer, Rc<State>), slint::PlatformError> {
     let window = MainWindow::new()?;
+    let settings = Rc::new(RefCell::new(settings));
     let state = Rc::new(State {
         commands,
-        settings: RefCell::new(settings),
+        placer: placed.then(|| Placer::new(&window, &settings)),
+        settings,
         model: RefCell::new(None),
+        step: RefCell::default(),
     });
     show_settings(&window, &state.settings.borrow());
     connect_app(&window, &state);
     connect_settings(&window, &state);
-    if state.settings.borrow().compact {
-        window
-            .window()
-            .set_size(compact_size(&state.settings.borrow()));
+    if !placed && state.settings.borrow().compact {
+        window.window().set_size(COMPACT);
     }
     let mut lists = Lists::new(&window);
     let weak = window.as_weak();
+    let kept = state.clone();
     let mut tick = move || {
         let Some(window) = weak.upgrade() else {
             return;
@@ -113,6 +126,7 @@ fn open(
         if let Some(new) = source() {
             let old = state.model.replace(Some(new.clone()));
             lists.show(&window, old.as_deref(), &new);
+            show_step(&window, &state, &new);
             if let Some((kind, binding)) = new.captured
                 && old.is_none_or(|o| o.captured != new.captured)
             {
@@ -120,17 +134,25 @@ fn open(
             }
         }
         lists.draw_map(&window, state.model.borrow().as_deref());
+        if let Some(placer) = &state.placer {
+            placer.start(&window, &state.settings.borrow());
+            let compact = state.settings.borrow().compact;
+            state.save_place(placer.moved(&window, compact));
+        }
     };
     tick();
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(100), tick);
-    Ok((window, timer))
+    Ok((window, timer, kept))
 }
 
 struct State {
     commands: Sender<UiCommand>,
-    settings: RefCell<Settings>,
+    settings: Rc<RefCell<Settings>>,
     model: RefCell<Option<Arc<UiModel>>>,
+    /// The next step on the screen: its button does what the person read.
+    step: RefCell<Step>,
+    placer: Option<Rc<Placer>>,
 }
 
 impl State {
@@ -139,17 +161,22 @@ impl State {
         let _ = self.commands.send(command);
     }
 
+    fn save_place(&self, place: Option<WindowPlace>) {
+        if place.is_some() {
+            let old = self.settings.borrow().clone();
+            self.save(Settings {
+                window: place,
+                ..old
+            });
+        }
+    }
+
     fn save(&self, new: Settings) {
         if *self.settings.borrow() != new {
             self.settings.replace(new.clone());
             self.send(UiCommand::SaveSettings(Box::new(new)));
         }
     }
-}
-
-fn compact_size(settings: &Settings) -> LogicalSize {
-    let s = settings.ui_scale;
-    LogicalSize::new(COMPACT.width * s, COMPACT.height * s)
 }
 
 fn kind(radio: bool) -> PttKind {
@@ -176,6 +203,12 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
     on!(s, on_install_voice() => {
         let lang = s.settings.borrow().profile.lang();
         s.send(UiCommand::InstallVoice(lang));
+    });
+    on!(s, on_typing(yes) => s.send(UiCommand::Typing(yes)));
+    on!(s, on_do_step() => {
+        if let Some((_, command)) = &s.step.borrow().button {
+            s.send(command.clone());
+        }
     });
     on!(s, on_connect() => s.send(UiCommand::UseMsfs));
     on!(s, on_start_demo() => s.send(UiCommand::StartDemo));
@@ -207,8 +240,7 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
         if let Some(m) = s.model.borrow().as_deref()
             && let Some(next) = &m.expected
         {
-            let com = m.transmitter.or(m.radios.first().map(|r| r.index)).unwrap_or(1);
-            s.send(UiCommand::Tune { com, hz: next.freq, active: true });
+            s.send(UiCommand::Tune { com: step::com(m), hz: next.freq, active: true });
         }
     });
     on!(s, on_set_squawk() => {
@@ -235,9 +267,18 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
         };
         let size = window.window().size().to_logical(window.window().scale_factor());
         let mut new = s.settings.borrow().clone();
-        new.compact = !(new.compact || size.width < FULL_MIN.width || size.height < FULL_MIN.height);
+        // Too small for the other layouts looks compact, and the button must make it larger.
+        let k = new.ui_scale;
+        let small = size.width < NARROW_MIN.width * k || size.height < NARROW_MIN.height * k;
+        let dragged = small && !new.compact;
+        new.compact = !(new.compact || small);
         window.global::<Cfg>().set_compact(new.compact);
-        window.window().set_size(if new.compact { compact_size(&new) } else { FULL });
+        if let Some(placer) = &s.placer {
+            if dragged {
+                placer.forget_size();
+            }
+            placer.apply(&window, &new);
+        }
         s.save(new);
     });
 }
@@ -277,7 +318,6 @@ fn show_settings(window: &MainWindow, s: &Settings) {
         Profile::FaaEn => 1,
         Profile::DeceaPt => 2,
     });
-    cfg.set_pm_level(s.pm_level.into());
     cfg.set_pm_reads_back(s.pm_reads_back);
     cfg.set_ptt_radio(format::binding(s.ptt_radio).into());
     cfg.set_ptt_intercom(format::binding(s.ptt_intercom).into());
@@ -295,6 +335,7 @@ fn show_settings(window: &MainWindow, s: &Settings) {
     );
     cfg.set_simconnect_path(text(&s.simconnect_path));
     cfg.set_always_on_top(s.always_on_top);
+    cfg.set_save_history(s.save_history);
     cfg.set_compact(s.compact);
     let scale = s.ui_scale.clamp(0.8, 1.5);
     cfg.set_scale(scale);
@@ -343,21 +384,22 @@ fn connect_settings(window: &MainWindow, state: &Rc<State>) {
             },
             simconnect_path: text(cfg.get_simconnect_path()),
             always_on_top: cfg.get_always_on_top(),
+            save_history: cfg.get_save_history(),
             ui_scale: cfg.get_scale(),
             ..old
         };
         show_settings(&window, &new);
         s.save(new);
     });
-    let (weak, s) = (window.as_weak(), state.clone());
+    let s = state.clone();
     cfg.on_set_pm_level(move |level| {
-        if let Some(window) = weak.upgrade() {
-            window.global::<Cfg>().set_pm_level(level);
-        }
         s.send(UiCommand::SetPmLevel(level as u8));
         let pm_level = level as u8;
-        let old = s.settings.borrow().clone();
-        s.save(Settings { pm_level, ..old });
+        // The demonstration has its own level, which is not kept.
+        if !s.model.borrow().as_ref().is_some_and(|m| m.demo) {
+            let old = s.settings.borrow().clone();
+            s.save(Settings { pm_level, ..old });
+        }
     });
     let (weak, s) = (window.as_weak(), state.clone());
     cfg.on_capture(move |which| {
@@ -377,6 +419,8 @@ fn connect_settings(window: &MainWindow, state: &Rc<State>) {
     });
     let s = state.clone();
     cfg.on_set_api_key(move |key| s.send(UiCommand::SetApiKey(ApiKey(key.trim().into()))));
+    let s = state.clone();
+    cfg.on_clear_history(move || s.send(UiCommand::ClearHistory));
     let s = state.clone();
     cfg.on_clear_api_key(move || s.send(UiCommand::ClearApiKey));
 }
@@ -404,6 +448,18 @@ fn bind(window: &MainWindow, state: &State, kind: PttKind, binding: PttBinding) 
     *this = binding;
     show_settings(window, &new);
     state.save(new);
+}
+
+fn show_step(window: &MainWindow, state: &State, m: &UiModel) {
+    let new = step::next(m);
+    if *state.step.borrow() == new {
+        return;
+    }
+    let app = window.global::<App>();
+    app.set_step_title(new.title.as_str().into());
+    app.set_step_detail(new.detail.as_str().into());
+    app.set_step_button(new.button.as_ref().map_or("", |b| b.0).into());
+    state.step.replace(new);
 }
 
 fn rows<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
@@ -492,6 +548,14 @@ impl Lists {
         app.set_conn_text(conn_text.into());
         app.set_demo(m.demo);
         app.set_time_scale(m.time_scale as f32);
+        app.set_clock_held(m.clock_held);
+        // The choice of the person holds until the flight leaves the ground or comes back to it.
+        let view = |m: &UiModel| format::airborne(m.phase) || m.map.is_none();
+        if old.is_none_or(|o| view(o) != view(m)) {
+            app.set_view(view(m).into());
+        }
+        let shared = |r: &&UiRadio| matches!(r.status, UiStation::Ambiguous(_));
+        app.set_asking(m.radios.iter().filter(shared).count() as i32);
         app.set_callsign(m.callsign.as_str().into());
         app.set_airport(m.airport.as_deref().unwrap_or("").into());
         app.set_phase(format::phase(m.phase).into());
@@ -543,10 +607,12 @@ impl Lists {
             app.set_dest_nm("".into());
         }
 
-        sync(
-            &self.alerts,
-            m.alerts.iter().map(|a| a.as_str().into()).collect(),
-        );
+        // More than two would push the text field out of a small window.
+        let mut alerts: Vec<String> = m.alerts.iter().take(2).cloned().collect();
+        if let (Some(last), more @ 1..) = (alerts.last_mut(), m.alerts.len().saturating_sub(2)) {
+            *last += &format!(" (e mais {more})");
+        }
+        sync(&self.alerts, alerts.into_iter().map(Into::into).collect());
         for (list, names) in [(&self.inputs, &m.inputs), (&self.outputs, &m.outputs)] {
             sync(list, names.iter().map(|n| n.as_str().into()).collect());
         }
@@ -565,11 +631,18 @@ impl Lists {
                 })
                 .collect(),
         );
+        let next = step::next(m);
+        let step = next.button.as_ref().and_then(|b| match &b.1 {
+            UiCommand::SendText { text, .. } => Some(text),
+            _ => None,
+        });
         sync(
             &self.cues,
             m.cues
                 .iter()
-                .take(4)
+                // Not the one the next step already shows.
+                .filter(|c| step.is_none_or(|s| *s != c.say))
+                .take(3)
                 .map(|c| CueData {
                     title: c.title.as_str().into(),
                     say: c.say.as_str().into(),
@@ -596,15 +669,6 @@ impl Lists {
             };
             self.open_strips.set_vec(data(open));
             self.old_strips.set_vec(data(done));
-            let pending = m
-                .strips
-                .iter()
-                .rev()
-                .filter(|s| s.state == StripState::Pending)
-                .flat_map(|s| &s.items)
-                .find(|i| matches!(i.check, ItemCheck::Pending | ItemCheck::Wrong));
-            let text = pending.map(|i| format!("{} {}", i.label, i.value));
-            app.set_pending_item(text.unwrap_or_default().into());
         }
         if old.is_none_or(|o| o.log != m.log) {
             let line = |l: &atc_contracts::atc::LogLine| {
@@ -621,9 +685,7 @@ impl Lists {
         if old.is_none_or(|o| o.plan != m.plan) {
             show_plan(window, m);
         }
-        if old.is_some_and(|o| o.pm_level != m.pm_level) {
-            window.global::<Cfg>().set_pm_level(m.pm_level.into());
-        }
+        window.global::<Cfg>().set_pm_level(m.pm_level.into());
     }
 
     fn draw_map(&mut self, window: &MainWindow, m: Option<&UiModel>) {
@@ -783,7 +845,11 @@ fn strip_data(s: &Strip, m: &UiModel) -> StripData {
         .flatten()
         .find(|st| st.name == s.station);
     let item = |i: &atc_contracts::ui::StripItem| ItemData {
-        label: i.label.as_str().into(),
+        label: if i.label == "SQUAWK" {
+            "TRANSPONDER".into()
+        } else {
+            i.label.as_str().into()
+        },
         value: i.value.as_str().into(),
         check: match i.check {
             ItemCheck::Pending => 0,

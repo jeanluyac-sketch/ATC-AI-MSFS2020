@@ -2,7 +2,7 @@
 //!
 //! `--live` changes the model 10 times a second, with 200 lines of conversation.
 //!
-//! `cargo run -p atc-ui --example preview -- [scene] [--page N] [--size WxH] [--scale S] [--shot file.png] [--live]`
+//! `cargo run -p atc-ui --example preview -- [scene] [--page N] [--size WxH] [--scale S] [--shot file.png] [--place X,Y,W,H] [--live]`
 //! Scenes: idle, taxi, flight, stopped, compact, novoice, proposal. Pages: 0 flight, 1 settings, 2 about.
 
 use std::sync::Arc;
@@ -47,14 +47,35 @@ fn main() -> Result<(), String> {
         ui_scale: option("--scale")
             .and_then(|s| s.parse().ok())
             .unwrap_or(1.0),
+        window: option("--place").and_then(|p| {
+            let n: Vec<i32> = p.split(',').filter_map(|n| n.parse().ok()).collect();
+            let &[x, y, w, h] = n.as_slice() else {
+                return None;
+            };
+            Some(WindowPlace {
+                x,
+                y,
+                width: w.unsigned_abs(),
+                height: h.unsigned_abs(),
+                maximized: false,
+            })
+        }),
         ..Settings::default()
     };
-    let mut once = Some(model.clone());
+    let (commands, received) = channel();
     let live = args.iter().any(|a| a == "--live");
     let mut n = 0;
+    let mut shown: Option<Arc<UiModel>> = None;
+    let mut model = model;
     let source = move || {
+        for c in received.try_iter() {
+            println!("{c:?}");
+            apply(Arc::make_mut(&mut model), &c);
+        }
         if !live {
-            return once.take();
+            let same = shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, &model));
+            shown = Some(model.clone());
+            return (!same).then(|| model.clone());
         }
         n += 1;
         Some(Arc::new(moving(&model, n)))
@@ -75,9 +96,29 @@ fn main() -> Result<(), String> {
         println!("{w}x{h}");
         return Ok(());
     }
-    let (commands, received) = channel();
-    std::thread::spawn(move || received.iter().for_each(|c| println!("{c:?}")));
     atc_ui::run(source, commands, settings)
+}
+
+/// Enough of the real session to try the controls.
+fn apply(m: &mut UiModel, c: &UiCommand) {
+    match c {
+        UiCommand::Tune { com, hz, active } => {
+            if let Some(r) = m.radios.iter_mut().find(|r| r.index == *com) {
+                *(if *active {
+                    &mut r.active
+                } else {
+                    &mut r.standby
+                }) = *hz;
+            }
+        }
+        UiCommand::Swap { com } => {
+            if let Some(r) = m.radios.iter_mut().find(|r| r.index == *com) {
+                std::mem::swap(&mut r.active, &mut r.standby);
+            }
+        }
+        UiCommand::SetPmLevel(level) => m.pm_level = *level,
+        _ => {}
+    }
 }
 
 fn station(airport: &str, role: Role, name: &str, freq: Hz) -> Station {

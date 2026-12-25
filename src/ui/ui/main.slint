@@ -31,6 +31,7 @@ component StopBtn inherits Btn {
 }
 
 component TopBar inherits Rectangle {
+    in property <bool> narrow;
     property <color> ink: App.stopped ? white : T.text;
     property <color> button: App.stopped ? T.red.darker(30%) : T.line;
     height: T.f(44);
@@ -38,29 +39,31 @@ component TopBar inherits Rectangle {
     HorizontalLayout {
         padding: T.f(7); padding-left: T.f(12); padding-right: T.f(12);
         spacing: T.f(14);
-        Conn { horizontal-stretch: 0; max-width: T.f(260); }
+        Conn { horizontal-stretch: root.narrow ? 1 : 0; max-width: T.f(260); min-width: 0px; }
         if App.callsign != "": Num { text: App.callsign; font-size: T.f(18); font-weight: 700; color: root.ink; }
-        if !App.stopped && App.conn != 0: Txt { text: App.phase; font-weight: 700; overflow: elide; color: root.ink; }
-        if App.stopped: Txt { text: "PARADO: nada é falado nem mexido"; font-weight: 700; overflow: elide; color: white; }
-        if App.airport != "" && !App.stopped: Num { text: App.airport; font-size: T.f(16); color: root.ink; }
+        if !root.narrow && !App.stopped && App.conn != 0: Txt { text: App.phase; font-weight: 700; overflow: elide; color: root.ink; }
+        if App.stopped: Txt { text: root.narrow ? "PARADO" : "PARADO: nada é falado nem mexido"; font-weight: 700; overflow: elide; color: white; }
+        if !root.narrow && App.airport != "" && !App.stopped: Num { text: App.airport; font-size: T.f(16); color: root.ink; }
         Rectangle { horizontal-stretch: 1; }
         HorizontalLayout {
             spacing: T.f(6);
             Btn { text: "Compacto"; fill: root.button; ink: root.ink; clicked => { App.toggle-compact(); } }
             Btn { text: "Configurações"; fill: root.button; ink: root.ink; clicked => { App.page = App.page == 1 ? 0 : 1; } }
-            Btn { text: "Sobre"; fill: root.button; ink: root.ink; clicked => { App.page = App.page == 2 ? 0 : 2; } }
+            if !root.narrow: Btn { text: "Sobre"; fill: root.button; ink: root.ink; clicked => { App.page = App.page == 2 ? 0 : 2; } }
             StopBtn { }
         }
     }
 }
 
 component DemoBar inherits Rectangle {
+    in property <bool> narrow;
     height: T.f(36);
     HorizontalLayout {
         padding: T.f(4); padding-left: T.f(12); padding-right: T.f(12);
         spacing: T.f(6);
         Txt { text: "DEMONSTRAÇÃO: aeroportos fictícios"; color: T.amber; font-weight: 700; overflow: elide; horizontal-stretch: 1; }
-        Txt { text: "Velocidade do tempo"; color: T.dim; }
+        if App.clock-held: Txt { text: "1× enquanto você responde"; color: T.amber; }
+        if !App.clock-held && !root.narrow: Txt { text: "Velocidade do tempo"; color: T.dim; }
         for s in [1, 4, 15, 60]: Btn {
             text: s + "×";
             option: true;
@@ -239,11 +242,12 @@ component Profile inherits Rectangle {
 }
 
 component FlightView inherits Rectangle {
+    property <bool> short: self.height < T.f(330);
     VerticalLayout {
         padding: T.f(14);
-        spacing: T.f(18);
+        spacing: root.short ? T.f(12) : T.f(18);
         alignment: center;
-        if App.dest-nm != "": HorizontalLayout {
+        if App.dest-nm != "" && !root.short: HorizontalLayout {
             Big { label: "Milhas náuticas até o destino"; value: App.dest-nm; }
             Big { label: "Rumo até o destino"; value: App.dest-bearing; }
         }
@@ -254,12 +258,16 @@ component FlightView inherits Rectangle {
             color: T.dim; wrap: word-wrap; horizontal-alignment: center;
         }
         if App.conn == 3: HorizontalLayout { alignment: center; Btn { text: "Ligar de novo"; clicked => { App.connect(); } } }
+        if App.dest-nm != "" && root.short: HorizontalLayout {
+            Big { label: "Milhas até o destino"; value: App.dest-nm; size: 26; }
+            Big { label: "Rumo até o destino"; value: App.dest-bearing; size: 26; }
+        }
         if App.has-aircraft: HorizontalLayout {
             Big { label: "Altitude"; value: App.altitude; size: 22; }
             Big { label: "Velocidade no solo"; value: App.speed; size: 22; }
             Big { label: "Proa atual"; value: App.heading; size: 22; }
         }
-        if App.has-profile && root.height >= T.f(330): Profile { height: max(T.f(76), min(T.f(150), root.height - T.f(262))); }
+        if App.has-profile && root.height >= T.f(262): Profile { height: max(T.f(68), min(T.f(150), root.height - (root.short ? T.f(194) : T.f(262)))); }
         if App.step >= 0: VerticalLayout {
             spacing: T.f(6);
             HorizontalLayout {
@@ -292,17 +300,24 @@ component Centre inherits Rectangle {
         HorizontalLayout {
             padding: T.f(6); padding-left: T.f(10);
             spacing: T.f(8);
-            if !App.has-map || App.map-w >= T.f(420): Heading { text: App.has-map ? "MAPA" : "VOO"; }
+            Btn { text: "Mapa"; option: true; selected: App.view == 0; clicked => { App.view = 0; } }
+            Btn { text: "Voo"; option: true; selected: App.view == 1; clicked => { App.view = 1; } }
             Txt { text: App.plan; horizontal-stretch: 1; overflow: elide; }
-            if App.has-map: Btn { text: "−"; size: T.f(17); accessible-label: "Afastar o mapa"; clicked => { App.zoom = max(0.5, App.zoom / 1.5); } }
-            if App.has-map: Btn { text: "+"; size: T.f(17); accessible-label: "Aproximar o mapa"; clicked => { App.zoom = min(16, App.zoom * 1.5); } }
-            Btn { text: "Plano de voo"; clicked => { App.page = 1; } }
+            if App.has-map && App.view == 0: Btn { text: "−"; size: T.f(17); accessible-label: "Afastar o mapa"; clicked => { App.zoom = max(0.5, App.zoom / 1.5); } }
+            if App.has-map && App.view == 0: Btn { text: "+"; size: T.f(17); accessible-label: "Aproximar o mapa"; clicked => { App.zoom = min(16, App.zoom * 1.5); } }
+            Btn { text: "Plano"; accessible-label: "Plano de voo"; clicked => { App.page = 1; } }
         }
         Rectangle { height: 1px; background: T.line; }
         Rectangle {
             vertical-stretch: 1;
-            if App.has-map: MapView { width: 100%; height: 100%; }
-            if !App.has-map: FlightView { width: 100%; height: 100%; }
+            if App.view == 0 && App.has-map: MapView { width: 100%; height: 100%; }
+            if App.view == 0 && !App.has-map: Txt {
+                x: T.f(14);
+                width: parent.width - T.f(28);
+                text: "Nenhum aeroporto por perto para mostrar no mapa.";
+                color: T.dim; wrap: word-wrap; horizontal-alignment: center;
+            }
+            if App.view == 1: FlightView { width: 100%; height: 100%; }
         }
     }
 }
@@ -311,9 +326,13 @@ component RadioBox inherits Rectangle {
     in property <RadioData> d;
     property <string> error;
     property <string> standby: root.d.standby;
-    changed standby => { if (!entry.editing) { entry.text = self.standby; } }
+    /// The person is typing; until then the field follows the radio.
+    property <bool> typed;
+    changed standby => { if (!root.typed) { entry.text = self.standby; } }
     property <bool> editing: entry.editing;
-    changed editing => { if (!self.editing) { entry.text = root.d.standby; } }
+    changed editing => {
+        if (!self.editing) { root.typed = false; entry.text = root.d.standby; }
+    }
     init => { entry.text = root.d.standby; }
     background: T.panel;
     border-width: 1px;
@@ -346,12 +365,67 @@ component RadioBox inherits Rectangle {
                 font: T.digits;
                 size: T.f(18);
                 horizontal-stretch: 1;
-                accepted => { root.error = App.tune-standby(root.d.index, self.text) ? "" : "Use um número de 118.000 a 136.990."; }
+                edited => { root.typed = true; }
+                accepted => {
+                    if (App.tune-standby(root.d.index, self.text)) { root.error = ""; self.leave(); }
+                    else { root.error = "Use um número de 118.000 a 136.990."; }
+                }
             }
-            Btn { text: "⇄ Trocar"; accessible-label: "Trocar ativa e espera do COM" + root.d.index; clicked => { App.swap(root.d.index); } }
+            Btn { text: "⇄ Trocar"; accessible-label: "Trocar ativa e espera do COM" + root.d.index; clicked => { root.error = ""; entry.leave(); App.swap(root.d.index); } }
         }
         if root.error != "": Txt { text: root.error; color: T.amber; font-size: T.f(11); wrap: word-wrap; }
     }
+}
+
+/// Questions waiting for the person: who to talk to and what the copilot proposes.
+component Asks inherits VerticalLayout {
+    spacing: T.f(8);
+        VerticalLayout {
+            for r in App.radios: Rectangle {
+                visible: r.status == 1;
+                height: r.status == 1 ? self.preferred-height : 0px;
+                background: T.panel;
+                border-width: 1px;
+                border-color: T.amber;
+                border-radius: 3px;
+                VerticalLayout {
+                    padding: T.f(8);
+                    spacing: T.f(4);
+                    Txt { text: "Com quem você quer falar no COM" + r.index + "?"; color: T.amber; font-weight: 700; wrap: word-wrap; }
+                    for c in r.choices: Btn { text: c.name; clicked => { App.choose(r.index, c.id); } }
+                }
+            }
+        }
+        for p in App.proposals: Rectangle {
+            background: T.panel;
+            border-width: 1px;
+            border-color: T.amber;
+            border-radius: 3px;
+            VerticalLayout {
+                padding: T.f(8);
+                spacing: T.f(6);
+                Heading { text: "O COPILOTO PROPÕE"; color: T.amber; }
+                Txt { text: p.text; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: T.f(8);
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: T.f(3);
+                            background: T.line;
+                            Rectangle { x: 0; width: parent.width * p.share; background: T.amber; }
+                        }
+                    }
+                    Num { text: p.left + " s"; color: T.dim; font-size: T.f(12); }
+                }
+                HorizontalLayout {
+                    spacing: T.f(6);
+                    Btn { text: "Aceitar"; fill: T.amber; ink: T.ink; bold: true; horizontal-stretch: 1; clicked => { App.answer(p.id, true); } }
+                    Btn { text: "Recusar"; horizontal-stretch: 1; clicked => { App.answer(p.id, false); } }
+                }
+            }
+        }
 }
 
 component Radio inherits Rectangle {
@@ -361,52 +435,7 @@ component Radio inherits Rectangle {
         Heading { text: "RÁDIO"; }
         KeyScroll {
             spacing: T.f(8);
-            VerticalLayout {
-                for r in App.radios: Rectangle {
-                    visible: r.status == 1;
-                    height: r.status == 1 ? self.preferred-height : 0px;
-                    background: T.panel;
-                    border-width: 1px;
-                    border-color: T.amber;
-                    border-radius: 3px;
-                    VerticalLayout {
-                        padding: T.f(8);
-                        spacing: T.f(4);
-                        Txt { text: "Com quem você quer falar no COM" + r.index + "?"; color: T.amber; font-weight: 700; wrap: word-wrap; }
-                        for c in r.choices: Btn { text: c.name; clicked => { App.choose(r.index, c.id); } }
-                    }
-                }
-            }
-            for p in App.proposals: Rectangle {
-                background: T.panel;
-                border-width: 1px;
-                border-color: T.amber;
-                border-radius: 3px;
-                VerticalLayout {
-                    padding: T.f(8);
-                    spacing: T.f(6);
-                    Heading { text: "O COPILOTO PROPÕE"; color: T.amber; }
-                    Txt { text: p.text; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: T.f(8);
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            Rectangle {
-                                height: T.f(3);
-                                background: T.line;
-                                Rectangle { x: 0; width: parent.width * p.share; background: T.amber; }
-                            }
-                        }
-                        Num { text: p.left + " s"; color: T.dim; font-size: T.f(12); }
-                    }
-                    HorizontalLayout {
-                        spacing: T.f(6);
-                        Btn { text: "Aceitar"; fill: T.amber; ink: T.ink; bold: true; horizontal-stretch: 1; clicked => { App.answer(p.id, true); } }
-                        Btn { text: "Recusar"; horizontal-stretch: 1; clicked => { App.answer(p.id, false); } }
-                    }
-                }
-            }
+            Asks { }
             for r in App.radios: RadioBox { d: r; }
             if App.next-freq != "": Rectangle {
                 background: T.panel;
@@ -434,9 +463,9 @@ component Radio inherits Rectangle {
                 VerticalLayout {
                     padding: T.f(8);
                     spacing: T.f(4);
-                    Heading { text: "CÓDIGO DO TRANSPONDER"; }
+                    Heading { text: "TRANSPONDER"; }
                     HorizontalLayout {
-                        spacing: T.f(6);
+                        spacing: T.f(12);
                         VerticalLayout {
                             horizontal-stretch: 1;
                             Txt { text: "Pedido"; color: T.dim; font-size: T.f(11); }
@@ -493,6 +522,50 @@ component CueCard inherits Rectangle {
         }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+/// What to do now, with the button that does it.
+component StepCard inherits Rectangle {
+    background: T.panel;
+    border-width: 1px;
+    border-color: T.amber;
+    border-radius: 3px;
+    HorizontalLayout {
+        padding: T.f(8); padding-top: T.f(4); padding-bottom: T.f(4); padding-left: T.f(10);
+        spacing: T.f(10);
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            alignment: center;
+            Heading { text: "AGORA"; color: T.amber; font-size: T.f(10); }
+            Txt { text: App.step-title; font-weight: 700; font-size: T.f(15); wrap: word-wrap; }
+            if App.step-detail != "": Txt {
+                text: App.step-detail;
+                font-size: T.f(12);
+                color: App.step-button == "" ? T.dim : T.text;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: T.f(34);
+            }
+        }
+        if App.step-button != "": VerticalLayout {
+            alignment: center;
+            Btn { text: App.step-button; fill: T.amber; ink: T.ink; bold: true; min-height: T.f(34); clicked => { App.do-step(); } }
+        }
+    }
+}
+
+component SayField inherits Field {
+    hint: "Ou escreva aqui e aperte Enter";
+    horizontal-stretch: 1;
+    text <=> App.draft;
+    accepted => { if (App.draft != "") { App.send(true, App.draft); App.draft = ""; } }
+}
+
+component SayButtons inherits HorizontalLayout {
+    spacing: T.f(6);
+    Btn { text: "Enviar no rádio"; clicked => { if (App.draft != "") { App.send(true, App.draft); App.draft = ""; } } }
+    Btn { text: "Ao copiloto"; clicked => { if (App.draft != "") { App.send(false, App.draft); App.draft = ""; } } }
 }
 
 component LogView inherits Rectangle {
@@ -562,41 +635,74 @@ component Speak inherits HorizontalLayout {
     Ptt { text: root.small ? "COPILOTO" : "Segure: INTERFONE"; key: Cfg.ptt-intercom; accent: #C3A5DE; down => { App.ptt-down(false); } up => { App.ptt-up(false); } }
 }
 
+component Cues inherits HorizontalLayout {
+    spacing: T.f(6);
+    for c in App.cues: CueCard {
+        d: c;
+        horizontal-stretch: 1;
+        preferred-width: 1px;
+        min-width: 0px;
+        clicked => { App.send(true, c.say); }
+    }
+}
+
+component Talk inherits HorizontalLayout {
+    spacing: T.f(16);
+    Heading { text: "CONVERSA"; }
+    Txt { text: App.voice; color: App.voice-state == 0 ? T.dim : T.amber; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
+    Txt { text: App.ai; color: T.dim; font-size: T.f(12); overflow: elide; }
+    Btn { text: "Pedir para repetir"; clicked => { App.repeat(); } }
+}
+
 component Bottom inherits VerticalLayout {
     padding: T.f(8);
     padding-top: T.f(4);
     spacing: T.f(6);
     HorizontalLayout {
-        height: T.f(76);
+        height: T.f(82);
         spacing: T.f(6);
-        if App.cues.length == 0: Txt { text: "O que dizer em cada momento aparece aqui."; color: T.dim; horizontal-stretch: 1; }
-        for c in App.cues: CueCard {
-            d: c;
-            horizontal-stretch: c.primary ? 2 : 1;
-            preferred-width: 1px;
-            min-width: 0px;
-            clicked => { App.send(true, c.say); }
-        }
+        StepCard { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; }
+        if App.cues.length > 0: Cues { horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; }
     }
-    HorizontalLayout {
-        spacing: T.f(16);
-        Heading { text: "CONVERSA"; }
-        Txt { text: App.voice; color: App.voice-state == 0 ? T.dim : T.amber; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; horizontal-alignment: right; }
-        Txt { text: App.ai; color: T.dim; font-size: T.f(12); overflow: elide; }
-        Btn { text: "Pedir para repetir"; clicked => { App.repeat(); } }
-    }
+    Talk { }
     LogView { vertical-stretch: 1; min-height: 0px; }
     HorizontalLayout {
         spacing: T.f(6);
         Speak { }
-        say := Field {
-            hint: "Ou escreva aqui e aperte Enter";
-            horizontal-stretch: 1;
-            accepted => { if (self.text != "") { App.send(true, self.text); self.text = ""; } }
-        }
-        Btn { text: "Enviar no rádio"; clicked => { say.accepted(); } }
-        Btn { text: "Ao copiloto"; clicked => { if (say.text != "") { App.send(false, say.text); say.text = ""; } } }
+        SayField { }
+        SayButtons { }
     }
+}
+
+/// One column, for a window beside the simulator.
+component Narrow inherits VerticalLayout {
+    in property <length> room;
+    property <bool> asks: App.proposals.length + App.asking > 0;
+    // What matters least leaves first: other phrases, the strip, and then the conversation while there is a question.
+    property <bool> tight: self.room < T.f(470);
+    padding: T.f(8);
+    spacing: T.f(6);
+    HorizontalLayout {
+        spacing: T.f(8);
+        vertical-stretch: 0;
+        for r in App.radios: RadioBox { d: r; horizontal-stretch: 1; preferred-width: 1px; min-width: 0px; }
+    }
+    if root.asks || (!root.tight && App.open-strips.length + App.old-strips.length > 0): KeyScroll {
+        spacing: T.f(8);
+        tab-stop: true;
+        vertical-stretch: 0;
+        height: min(root.room * 0.3, root.asks ? T.f(260) : App.open-strips.length > 0 ? T.f(136) : T.f(30));
+        Asks { }
+        if App.open-strips.length > 0: OpenStrip { d: App.open-strips[0]; }
+        if App.open-strips.length == 0 && App.old-strips.length > 0: OldStrip { d: App.old-strips[0]; }
+    }
+    StepCard { min-height: T.f(64); vertical-stretch: 0; }
+    if App.cues.length > 0 && root.room >= T.f(560): Cues { height: T.f(62); }
+    if !(root.tight && root.asks): Talk { }
+    if !(root.tight && root.asks): LogView { vertical-stretch: 1; min-height: 0px; }
+    if root.tight && root.asks: Rectangle { vertical-stretch: 1; }
+    HorizontalLayout { spacing: T.f(6); Speak { } Rectangle { } SayButtons { } }
+    SayField { }
 }
 
 component StartCard inherits Rectangle {
@@ -614,22 +720,60 @@ component StartCard inherits Rectangle {
     }
 }
 
-component StartPage inherits Rectangle {
-    VerticalLayout {
-        padding: T.f(40);
-        spacing: T.f(26);
+component StartCards inherits VerticalLayout {
+    in property <bool> narrow;
+    if !root.narrow: HorizontalLayout {
+        spacing: T.f(18);
+        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
+        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
+        StartCard { title: "Configurar voz"; help: "Escolha o botão de falar, o microfone e o volume."; clicked => { App.page = 1; } }
+    }
+    if root.narrow: VerticalLayout {
+        spacing: T.f(10);
+        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
+        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
+        StartCard { title: "Configurar voz"; help: "Escolha o botão de falar, o microfone e o volume."; clicked => { App.page = 1; } }
+    }
+}
+
+component Languages inherits VerticalLayout {
+    spacing: T.f(8);
+    Txt { text: "Em que idioma você quer falar no rádio?"; font-size: T.f(15); font-weight: 700; horizontal-alignment: center; }
+    HorizontalLayout {
         alignment: center;
+        spacing: T.f(8);
+        for l in [
+            { name: "Português do Brasil", id: 2 },
+            { name: "Inglês internacional", id: 0 },
+            { name: "Inglês dos Estados Unidos", id: 1 },
+        ]: Btn {
+            text: l.name;
+            size: T.f(14);
+            min-height: T.f(38);
+            option: true;
+            selected: Cfg.profile == l.id;
+            clicked => { Cfg.profile = l.id; Cfg.save(); }
+        }
+    }
+}
+
+component StartPage inherits Rectangle {
+    in property <bool> narrow;
+    KeyScroll {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+        padding: root.narrow ? T.f(16) : T.f(40);
+        padding-top: max(T.f(16), min(T.f(110), (root.height - T.f(440)) / 2));
+        spacing: root.narrow ? T.f(16) : T.f(24);
+        alignment: start;
         VerticalLayout {
             spacing: T.f(6);
-            Txt { text: "Fale com os controladores do seu voo"; font-size: T.f(26); font-weight: 700; horizontal-alignment: center; }
+            Txt { text: "Fale com os controladores do seu voo"; font-size: T.f(root.narrow ? 22 : 26); font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
             Txt { text: "Do portão ao portão: você pede, o controlador responde e a ficha mostra o que foi autorizado."; color: T.dim; horizontal-alignment: center; wrap: word-wrap; }
         }
-        HorizontalLayout {
-            spacing: T.f(18);
-            StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
-            StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
-            StartCard { title: "Configurar voz"; help: "Escolha a tecla de falar, o microfone e o volume."; clicked => { App.page = 1; } }
-        }
+        Languages { }
+        StartCards { narrow: root.narrow; }
         if App.voice-state != 0: VoiceBox { }
         Rectangle {
             border-width: 1px;
@@ -641,6 +785,7 @@ component StartPage inherits Rectangle {
                 VerticalLayout { alignment: center; Mark { kind: 4; ink: T.amber; } }
                 Txt { text: "Somente para simulação. No MSFS, desligue o controlador do próprio jogo e o copiloto que fala por você: eles podem mudar os rádios sozinhos."; wrap: word-wrap; horizontal-stretch: 1; }
             }
+        }
         }
     }
 }
@@ -678,13 +823,11 @@ component Compact inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: T.f(6);
-                Txt {
-                    text: App.pending-item != "" ? "○ Falta repetir: " + App.pending-item : App.phase;
-                    color: App.pending-item != "" ? T.paper : T.dim;
-                    font-size: T.f(12); overflow: elide; horizontal-stretch: 1;
-                }
+                Txt { text: App.step-title; color: T.amber; font-weight: 700; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; }
+                if App.step-button != "": Btn { text: App.step-button; size: T.f(12); min-height: T.f(24); fill: T.amber; ink: T.ink; bold: true; clicked => { App.do-step(); } }
             }
-            Txt {
+            if root.height >= T.f(300): LogView { vertical-stretch: 1; min-height: 0px; }
+            if root.height < T.f(300): Txt {
                 text: App.log.length > 0 ? App.log[App.log.length - 1].who + ": " + App.log[App.log.length - 1].text : "";
                 font-size: T.f(12); overflow: elide; vertical-stretch: 1;
             }
@@ -702,6 +845,7 @@ component Compact inherits Rectangle {
                     }
                 }
             }
+            SayField { }
         }
     }
 }
@@ -713,10 +857,13 @@ export component MainWindow inherits Window {
     preferred-width: 1180px;
     preferred-height: 740px;
     min-width: 420px;
-    min-height: 150px;
+    min-height: 190px;
     always-on-top: Cfg.always-on-top || Cfg.compact;
-    // Below 900x600 the full layout does not fit.
-    property <bool> small: Cfg.compact || self.width < 900px || self.height < 600px;
+    // Same limits as `lib.rs`.
+    property <bool> small: Cfg.compact || self.width < T.f(560) || self.height < T.f(480);
+    property <bool> narrow: self.width < T.f(900) || self.height < T.f(600);
+    property <bool> typing: App.draft != "";
+    changed typing => { App.typing(self.typing); }
     init => { Palette.color-scheme = ColorScheme.dark; }
     property <bool> settings-open: App.page == 1 && !self.small;
     changed settings-open => {
@@ -724,19 +871,22 @@ export component MainWindow inherits Window {
         else if (Cfg.capturing != 0) { Cfg.cancel-capture(); }
     }
 
+    // The smallest visible change of colour, behind everything: it makes the renderer draw all of it again.
+    Rectangle { width: 100%; height: 100%; background: App.repaint ? #0E1116 : #0E1117; }
     if root.small: Compact { width: 100%; height: 100%; }
     if !root.small: VerticalLayout {
         width: 100%; height: 100%;
-        TopBar { }
-        if App.demo: DemoBar { }
+        TopBar { narrow: root.narrow; }
+        if App.demo: DemoBar { narrow: root.narrow; }
         for a in App.alerts: AlertBar { text: a; }
         Rectangle {
             vertical-stretch: 1;
             min-height: 0px;
-            if App.page == 1: SettingsPage { width: 100%; height: 100%; }
+            if App.page == 1: SettingsPage { narrow: root.narrow; width: 100%; height: 100%; }
             if App.page == 2: AboutPage { width: 100%; height: 100%; }
-            if App.page == 0 && App.conn == 0: StartPage { width: 100%; height: 100%; }
-            if App.page == 0 && App.conn != 0: HorizontalLayout {
+            if App.page == 0 && App.conn == 0: StartPage { narrow: root.narrow; width: 100%; height: 100%; }
+            if App.page == 0 && App.conn != 0 && root.narrow: Narrow { width: 100%; height: 100%; room: parent.height; }
+            if App.page == 0 && App.conn != 0 && !root.narrow: HorizontalLayout {
                 width: 100%; height: 100%;
                 VerticalLayout {
                     horizontal-stretch: 1;

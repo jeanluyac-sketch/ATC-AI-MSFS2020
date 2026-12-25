@@ -99,6 +99,11 @@ pub fn step(p: Phase) -> i32 {
     }
 }
 
+/// In the air, where the flight matters more than the map.
+pub fn airborne(p: Phase) -> bool {
+    (3..=6).contains(&step(p))
+}
+
 pub fn role(r: Role) -> &'static str {
     match r {
         Role::Atis => "ATIS",
@@ -149,7 +154,7 @@ pub fn voice(v: &VoiceStatus) -> String {
     match v {
         VoiceStatus::NotInstalled => "Voz: não instalada, use o texto".into(),
         VoiceStatus::Downloading(n) => format!("Voz: baixando {n} %"),
-        VoiceStatus::Idle => "Voz: pronta (fechada)".into(),
+        VoiceStatus::Idle => "Voz: pronta".into(),
         VoiceStatus::Loading => "Voz: carregando…".into(),
         VoiceStatus::Ready => "Voz: pronta".into(),
         VoiceStatus::Listening => "Voz: ouvindo você…".into(),

@@ -73,9 +73,11 @@ export component Btn inherits Rectangle {
     /// Radio-button look for a group of options.
     in property <bool> option;
     in property <bool> selected;
+    /// Long text continues on another line.
+    in property <bool> wraps;
     callback clicked;
-    min-height: T.f(28);
-    min-width: lay.min-width;
+    min-height: root.wraps ? max(T.f(28), lay.preferred-height + T.f(8)) : T.f(28);
+    min-width: root.wraps ? 0px : lay.min-width;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: 3px;
@@ -120,6 +122,7 @@ export component Btn inherits Rectangle {
             color: root.ink;
             font-size: root.size;
             font-weight: root.bold ? 700 : 400;
+            wrap: root.wraps ? word-wrap : no-wrap;
         }
     }
     ta := TouchArea {
@@ -193,6 +196,8 @@ export component Field inherits Rectangle {
     in property <string> font: "Segoe UI";
     in property <length> size: T.f(13);
     out property <bool> editing: input.has-focus;
+    /// Typed by the person, not set by the program.
+    callback edited;
     /// Enter.
     callback accepted;
     /// Enter, or the field lost the focus.
@@ -206,6 +211,7 @@ export component Field inherits Rectangle {
     border-radius: 3px;
     clip: true;
     forward-focus: input;
+    public function leave() { input.clear-focus(); }
     accessible-role: text-input;
     accessible-label: root.hint;
     accessible-value: root.secret ? "" : root.text;
@@ -230,6 +236,7 @@ export component Field inherits Rectangle {
         input-type: root.secret ? InputType.password : InputType.text;
         selection-background-color: T.cyan;
         selection-foreground-color: T.bg;
+        edited => { root.edited(); }
         accepted => { root.committed(); root.accepted(); }
         changed has-focus => { if (!self.has-focus) { root.committed(); } }
     }
