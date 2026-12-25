@@ -845,11 +845,7 @@ fn strip_data(s: &Strip, m: &UiModel) -> StripData {
         .flatten()
         .find(|st| st.name == s.station);
     let item = |i: &atc_contracts::ui::StripItem| ItemData {
-        label: if i.label == "SQUAWK" {
-            "TRANSPONDER".into()
-        } else {
-            i.label.as_str().into()
-        },
+        label: i.label.as_str().into(),
         value: i.value.as_str().into(),
         check: match i.check {
             ItemCheck::Pending => 0,
