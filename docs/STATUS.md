@@ -107,7 +107,7 @@ A matriz requisito → módulo → teste está em [REQUIREMENTS_TRACEABILITY.md]
 ## Branches e Pull Requests
 
 - `main`: `6daeddf`, com os PRs [#1](https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/1) (bootstrap) e [#2](https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/2) (Fase 0) integrados pelo proprietário em 2026-12-15.
-- `phase-1/rust-app`: publicada em 2026-12-25, com Pull Request em rascunho para `main`.
+- `phase-1/rust-app`: publicada em 2026-12-25, com o Pull Request [#3](https://github.com/jeanluyac-sketch/ATC-AI-MSFS2020/pull/3) em rascunho para `main`.
 - Nenhum push direto em `main`. O merge é do proprietário.
 
 ## Decisões aprovadas
