@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use atc_airport::{RunwayMemory, TaxiEvent, TaxiMonitor, TaxiRoute, UnknownReason};
 use atc_contracts::atc::{
-    Action, AtisInfo, Callsign, Item, Phase, Profile, Rendered, Role, Station,
+    Action, Altimeter, AtisInfo, Callsign, Item, Phase, Profile, Rendered, Role, Station,
 };
 use atc_contracts::geo::{LatLon, distance_nm};
 use atc_contracts::sim::{FlightRules, Hz};
 use atc_contracts::ui::Strip;
-use atc_phrase::{Notice, Readback, RenderCtx, render, render_notice};
+use atc_phrase::{Notice, Readback, RenderCtx, render, render_notice, render_with_altimeter};
 
 use crate::World;
 use crate::permit::Blocked;
@@ -271,6 +271,10 @@ pub(crate) struct State {
     pub approach_cleared: bool,
     pub arrival_told: bool,
     pub radar_contact: Option<String>,
+    pub radar_role: Option<Role>,
+    /// Setting now, and the one said last.
+    pub qnh: Option<Altimeter>,
+    pub qnh_told: Option<Altimeter>,
     pub direct_given: bool,
     /// Leg being flown: from where, to which fix, since when.
     pub leg: Option<(LatLon, LatLon, f64)>,
@@ -344,6 +348,9 @@ impl State {
             approach_cleared: false,
             arrival_told: false,
             radar_contact: None,
+            radar_role: None,
+            qnh: None,
+            qnh_told: None,
             direct_given: false,
             leg: None,
             off_leg_since: None,
@@ -604,13 +611,28 @@ impl Engine {
     }
 
     pub(crate) fn render(&self, station: &Station, action: &Action) -> Rendered {
-        if let Action::AckEmergency { pan, .. } = action
-            && self.st.grounded
-        {
-            let notice = Notice::EmergencyOnGround { pan: *pan };
-            return render_notice(notice, None, &self.render_ctx(station));
+        let ctx = self.render_ctx(station);
+        match action {
+            Action::AckEmergency { pan, .. } if self.st.grounded => {
+                render_notice(Notice::EmergencyOnGround { pan: *pan }, None, &ctx)
+            }
+            // From one sector to the next radar service just goes on.
+            Action::RadarContact { .. }
+                if station.role == Role::Center
+                    && self.st.radar_role == Some(Role::Center)
+                    && self
+                        .st
+                        .radar_contact
+                        .as_ref()
+                        .is_some_and(|c| *c != station.id) =>
+            {
+                render_notice(Notice::Identified, None, &ctx)
+            }
+            Action::ExpectApproach { .. } if let Some(qnh) = self.st.qnh => {
+                render_with_altimeter(action, qnh, &ctx)
+            }
+            _ => render(action, &ctx),
         }
-        render(action, &self.render_ctx(station))
     }
 
     /// Puts a transmission on the air and records what it changes.
@@ -633,9 +655,15 @@ impl Engine {
             action: action.clone(),
             rendered,
         });
-        if matches!(action, Action::Atis(_)) {
-            return;
-        }
+        let said = match &action {
+            Action::Atis(_) => return,
+            Action::Taxi { altimeter, .. }
+            | Action::Descend { altimeter, .. }
+            | Action::ClearApproach { altimeter, .. } => *altimeter,
+            Action::ExpectApproach { .. } => self.st.qnh,
+            _ => None,
+        };
+        self.st.qnh_told = said.or(self.st.qnh_told);
         if !matches!(
             action,
             Action::RepeatLast | Action::ReadbackCorrect | Action::SayAgain | Action::Standby

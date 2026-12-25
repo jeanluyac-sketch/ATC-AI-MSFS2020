@@ -4,6 +4,8 @@ use atc_airport::TaxiRoute;
 use atc_contracts::atc::{Action, Item, Phase, Station};
 use atc_contracts::guard::{ComRadio, GroundedValues};
 use atc_contracts::sim::FlightRules;
+use atc_phrase::station_name;
+
 use atc_contracts::ui::{ItemCheck, Strip, StripItem, StripState};
 
 use crate::World;
@@ -100,7 +102,7 @@ impl Engine {
         self.strips.push((
             id,
             Strip {
-                station: station.name.clone(),
+                station: station_name(station, self.cfg.profile),
                 title: title(action).into(),
                 items,
                 state: StripState::Pending,

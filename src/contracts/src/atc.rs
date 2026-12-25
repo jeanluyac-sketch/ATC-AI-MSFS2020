@@ -240,6 +240,10 @@ pub enum Action {
         runway: Option<String>,
         wind: Option<Wind>,
     },
+    ExpectApproach {
+        name: String,
+        runway: String,
+    },
     // Handoff
     Handoff {
         name: String,
@@ -308,6 +312,7 @@ impl Action {
             Action::Atis(_) => "Atis",
             Action::Traffic { .. } => "Traffic",
             Action::WindAndRunway { .. } => "WindAndRunway",
+            Action::ExpectApproach { .. } => "ExpectApproach",
             Action::Handoff { .. } => "Handoff",
             Action::ReadbackCorrect => "ReadbackCorrect",
             Action::CorrectReadback { .. } => "CorrectReadback",
@@ -400,6 +405,7 @@ impl Action {
             | Action::Atis(_)
             | Action::Traffic { .. }
             | Action::WindAndRunway { .. }
+            | Action::ExpectApproach { .. }
             | Action::ReadbackCorrect
             | Action::CorrectReadback { .. }
             | Action::RequestReadback { .. }
@@ -720,6 +726,14 @@ mod tests {
                 false,
             ),
             (
+                A::ExpectApproach {
+                    name: "ILS 27L".into(),
+                    runway: r(),
+                },
+                vec![],
+                false,
+            ),
+            (
                 A::Handoff {
                     name: "Tower".into(),
                     role: Role::Tower,
@@ -778,7 +792,7 @@ mod tests {
                 false,
             ),
         ];
-        assert_eq!(cases.len(), 41);
+        assert_eq!(cases.len(), 42);
         for (action, items, clearance) in cases {
             assert_eq!(action.readback(), items, "{action:?}");
             assert_eq!(action.is_clearance(), clearance, "{action:?}");

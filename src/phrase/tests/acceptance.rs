@@ -2111,7 +2111,7 @@ fn numbers_are_read_correctly() {
     says(
         descend.clone(),
         IcaoEn,
-        "descend to two thousand five hundred feet, QNH one zero zero niner",
+        "descend to altitude two thousand five hundred feet, QNH one zero zero niner",
     );
     says(
         descend.clone(),

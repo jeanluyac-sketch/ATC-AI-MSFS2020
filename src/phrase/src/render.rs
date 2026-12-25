@@ -3,8 +3,8 @@
 //! FAA-EN and DECEA-PT wording has not been checked against the editions in force (V05-04).
 
 use atc_contracts::atc::{
-    Action, AtisInfo, Callsign, ClearanceVerb, Grounding, Item, Lang, Profile, Rendered, Role,
-    Side, Station, UnableReason,
+    Action, Altimeter, AtisInfo, Callsign, ClearanceVerb, Grounding, Item, Lang, Profile, Rendered,
+    Role, Side, Station, UnableReason,
 };
 
 use crate::numbers::{self as num, Say, digits};
@@ -251,7 +251,7 @@ impl<'a> Phrase<'a> {
             Item::Speed(kt) => self.speed(*kt),
             Item::Squawk(code) => {
                 let c = num::squawk(*code, self.lang);
-                self.tr("squawk {}", "acione {}", &[&c]);
+                self.tr("squawk {}", "acione transponder {}", &[&c]);
             }
             Item::Frequency(hz) => {
                 let f = num::frequency(*hz, self.ctx.profile);
@@ -371,15 +371,23 @@ pub fn render(action: &Action, ctx: &RenderCtx) -> Rendered {
         atis(&mut p, info);
         return p.finish();
     }
-    let cs = p.callsign();
-    p.say("{}", &[&cs]);
-    if ctx.first_contact {
-        let st = p.station();
-        p.say("{}", &[&st]);
-        p.courtesy(["", "hello", "good day"], ["", "olá", "bom dia"]);
-    }
+    opening(&mut p, action);
     content(&mut p, action);
     p.finish()
+}
+
+/// Call sign and, on the first contact, the station.
+fn opening(p: &mut Phrase, action: &Action) {
+    let cs = p.callsign();
+    p.say("{}", &[&cs]);
+    if p.ctx.first_contact {
+        let st = p.station();
+        p.say("{}", &[&st]);
+        // A clearance goes without ceremony.
+        if !action.is_clearance() && !matches!(action, Action::Handoff { .. }) {
+            p.courtesy(["", "hello", "good day"], ["", "olá", "bom dia"]);
+        }
+    }
 }
 
 /// What a controller says beyond the closed set of actions: the end of a clearance and the
@@ -396,6 +404,8 @@ pub enum Notice {
     EmergencyOnGround { pan: bool },
     /// The last instruction no longer matters.
     Disregard,
+    /// First contact when radar service goes on from another controller.
+    Identified,
 }
 
 /// `reason` is one of those known in both languages; any other is left out.
@@ -432,8 +442,19 @@ pub fn render_notice(notice: Notice, reason: Option<&str>, ctx: &RenderCtx) -> R
             );
         }
         Notice::Disregard => p.tr("disregard", "desconsidere", &[]),
+        Notice::Identified if p.faa() => p.say("roger", &[]),
+        Notice::Identified => p.tr("identified", "identificado", &[]),
     }
     say_reason(&mut p, reason);
+    p.finish()
+}
+
+/// `action` with the altimeter setting after it, for one that has no field for it.
+pub fn render_with_altimeter(action: &Action, altimeter: Altimeter, ctx: &RenderCtx) -> Rendered {
+    let mut p = Phrase::new(ctx);
+    opening(&mut p, action);
+    content(&mut p, action);
+    p.item(&Item::Altimeter(altimeter));
     p.finish()
 }
 
@@ -483,10 +504,13 @@ fn content(p: &mut Phrase, action: &Action) {
             altimeter,
             degraded,
         } => {
-            if let Some(r) = runway {
-                p.item(&Item::Runway(r.clone()));
+            let to_hold = taxi_to_hold(p, runway.as_deref(), hold_short.as_deref(), vias);
+            if !to_hold {
+                if let Some(r) = runway {
+                    p.item(&Item::Runway(r.clone()));
+                }
+                taxi_route(p, vias, parking.as_deref());
             }
-            taxi_route(p, vias, parking.as_deref());
             if *degraded {
                 p.tr("at your discretion", "a seu critério", &[]);
             }
@@ -496,7 +520,7 @@ fn content(p: &mut Phrase, action: &Action) {
             if let Some(a) = altimeter {
                 p.item(&Item::Altimeter(*a));
             }
-            if let Some(h) = hold_short {
+            if let Some(h) = hold_short.as_ref().filter(|_| !to_hold) {
                 p.hold_short(h);
             }
         }
@@ -573,12 +597,7 @@ fn content(p: &mut Phrase, action: &Action) {
         }
         Action::Climb { alt_ft } => climb(p, *alt_ft),
         Action::Descend { alt_ft, altimeter } => {
-            let a = p.altitude(*alt_ft);
-            if p.faa() {
-                p.say("descend and maintain {}", &[&a]);
-            } else {
-                p.tr("descend to {}", "desça para {}", &[&a]);
-            }
+            descend(p, *alt_ft);
             if let Some(a) = altimeter {
                 p.item(&Item::Altimeter(*a));
             }
@@ -608,6 +627,7 @@ fn content(p: &mut Phrase, action: &Action) {
             if let Some(a) = altimeter {
                 p.item(&Item::Altimeter(*a));
             }
+            p.tr("report established", "informe estabilizado", &[]);
         }
         Action::AssignStar { name } => {
             let name = p.name(name);
@@ -655,6 +675,19 @@ fn content(p: &mut Phrase, action: &Action) {
             if let Some(r) = runway {
                 let r = p.runway(r);
                 p.tr("runway in use {}", "pista em uso {}", &[&r]);
+            }
+        }
+        Action::ExpectApproach { name, runway } => {
+            let name = p.name(&approach_name(name, runway));
+            let r = p.runway_or_point(runway);
+            if name.s.is_empty() {
+                p.tr("expect approach {}", "espere aproximação {}", &[&r]);
+            } else {
+                p.tr(
+                    "expect {} approach {}",
+                    "espere aproximação {} {}",
+                    &[&name, &r],
+                );
             }
         }
         Action::Handoff { name, role, freq } => {
@@ -735,12 +768,53 @@ pub(crate) fn runway_clearance(p: &mut Phrase, runway: &str, verb: ClearanceVerb
 }
 
 pub(crate) fn climb(p: &mut Phrase, alt_ft: i32) {
+    vertical(p, alt_ft, ["climb", "suba"]);
+}
+
+pub(crate) fn descend(p: &mut Phrase, alt_ft: i32) {
+    vertical(p, alt_ft, ["descend", "desça"]);
+}
+
+fn vertical(p: &mut Phrase, alt_ft: i32, [en, pt]: [&str; 2]) {
     let a = p.altitude(alt_ft);
-    if p.faa() {
-        p.say("climb and maintain {}", &[&a]);
+    let (en, pt) = if p.faa() {
+        (format!("{en} and maintain {{}}"), String::new())
+    } else if a.w.starts_with("FL") {
+        (format!("{en} to {{}}"), format!("{pt} para {{}}"))
     } else {
-        p.tr("climb to {}", "suba para {}", &[&a]);
+        // The word keeps "to" from being heard as a two.
+        (format!("{en} to altitude {{}}"), format!("{pt} para {{}}"))
+    };
+    p.tr(&en, &pt, &[&a]);
+}
+
+/// "taxi to holding point runway 27 via A": the whole way out in the words of ICAO and of Brazil.
+/// False when this is another taxi and nothing was said.
+pub(crate) fn taxi_to_hold(
+    p: &mut Phrase,
+    runway: Option<&str>,
+    hold: Option<&str>,
+    vias: &[String],
+) -> bool {
+    let Some(r) = runway.filter(|r| hold == Some(*r) && !p.faa()) else {
+        return false;
+    };
+    let r = p.runway_or_point(r);
+    if vias.is_empty() {
+        p.tr(
+            "taxi to holding point {}",
+            "taxie até o ponto de espera da {}",
+            &[&r],
+        );
+    } else {
+        let v = p.vias(vias);
+        p.tr(
+            "taxi to holding point {} via {}",
+            "taxie até o ponto de espera da {} via {}",
+            &[&r, &v],
+        );
     }
+    true
 }
 
 pub(crate) fn approach_clearance(p: &mut Phrase, name: &str, runway: &str) {
@@ -777,16 +851,16 @@ pub(crate) fn approach_name(name: &str, runway: &str) -> String {
 pub(crate) fn taxi_route(p: &mut Phrase, vias: &[String], parking: Option<&str>) {
     if let Some(stand) = parking {
         let stand = p.name(stand);
-        p.tr("taxi to stand {}", "táxi para o box {}", &[&stand]);
+        p.tr("taxi to stand {}", "taxie para o box {}", &[&stand]);
     } else if vias.is_empty() {
-        p.tr("taxi", "táxi", &[]);
+        p.tr("taxi", "taxie", &[]);
     }
     if !vias.is_empty() {
         let v = p.vias(vias);
         if parking.is_some() {
             p.tr("via {}", "via {}", &[&v]);
         } else {
-            p.tr("taxi via {}", "táxi via {}", &[&v]);
+            p.tr("taxi via {}", "taxie via {}", &[&v]);
         }
     }
 }

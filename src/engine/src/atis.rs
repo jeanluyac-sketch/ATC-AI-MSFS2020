@@ -13,6 +13,7 @@ const CALM_KT: u16 = 1;
 impl Engine {
     pub(crate) fn watch_weather(&mut self, w: &World, out: &mut Vec<Output>) {
         let now = self.clock;
+        self.st.qnh = self.altimeter(w);
         if let Some((kt, dir)) = w.ac.env.wind_kt.zip(w.ac.env.wind_dir_true)
             && kt.is_finite()
             && dir.is_finite()

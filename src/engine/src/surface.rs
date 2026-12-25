@@ -76,8 +76,15 @@ impl Engine {
 
     pub(crate) fn landing_runway(&self, w: &World, a: &Airport) -> Option<String> {
         let kept = self.st.arr_runway.clone();
-        kept.filter(|r| a.end(r).is_some())
-            .or_else(|| self.runway_in_use(w, a))
+        kept.filter(|r| a.end(r).is_some()).or_else(|| {
+            if self.weather_valid(w, a) {
+                return self.runway_in_use(w, a);
+            }
+            // Still far: the wind here is the best guess, judged again closer in.
+            let mut memory = atc_airport::RunwayMemory::default();
+            let decision = a.runway_in_use(Some(&w.ac.env), &mut memory, self.time(w));
+            Some(decision?.end)
+        })
     }
 
     /// Route to `to`, cut at the first runway to cross that is not cleared yet.

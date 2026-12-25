@@ -325,9 +325,14 @@ impl Engine {
             }
             Action::RadarContact { .. } => {
                 self.st.radar_contact = Some(station.id.clone());
+                self.st.radar_role = Some(station.role);
             }
             Action::ContinueApproach { .. } => self.st.told_continue = true,
             Action::WindAndRunway { .. } => self.st.arrival_told = true,
+            Action::ExpectApproach { runway, .. } => {
+                self.st.arrival_told = true;
+                self.st.arr_runway = Some(runway.clone());
+            }
             Action::ExitRunway { .. } => self.st.exit_told = true,
             Action::Traffic { .. } => {
                 let now = self.time(w);

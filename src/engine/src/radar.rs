@@ -1,7 +1,7 @@
 //! Departure, Center and Approach: a simplified radar service (doc 05 §§6.4, 7.8).
 
 use atc_airport::Airport;
-use atc_contracts::atc::{Action, Phase, Role, Side, Station, Zone};
+use atc_contracts::atc::{Action, Altimeter, Phase, Role, Side, Station, Zone};
 use atc_contracts::geo::{bearing_true, diff180, distance_nm, norm360, offset};
 use atc_contracts::sim::FlightRules;
 
@@ -16,6 +16,8 @@ const TERMINAL_TOP_FT: i32 = 10_000;
 /// Without an approach controller the Tower takes the arrival from here.
 const NO_APPROACH_NM: f64 = 15.0;
 const VECTOR_EVERY_S: f64 = 20.0;
+/// Time to report established before being sent to the Tower.
+const REPORT_S: f64 = 15.0;
 
 /// Three to one, plus ten miles to slow down.
 pub(crate) fn time_to_descend(alt_ft: f64, target_ft: i32, dist_nm: f64) -> bool {
@@ -100,7 +102,7 @@ impl Engine {
         }
         Some(Next::Say(Action::Descend {
             alt_ft: target,
-            altimeter: self.altimeter(w).filter(|_| self.weather_valid(w, a)),
+            altimeter: self.new_altimeter(w, a),
         }))
     }
 
@@ -128,7 +130,9 @@ impl Engine {
         let approach = self.approach_for(a, &runway);
         let near_enough = if vectors {
             let cleared = st.approach_cleared || approach.is_none();
-            cleared && (established || (inbound && d <= self.cfg.params.tower_nm))
+            // The pilot reports it first.
+            let known = established && self.time(w) - st.phase_since > REPORT_S;
+            cleared && (known || (inbound && d <= self.cfg.params.tower_nm))
         } else {
             d <= NO_APPROACH_NM
         };
@@ -138,12 +142,20 @@ impl Engine {
         if st.approach_cleared {
             return None;
         }
-        let wind = self.wind(w).filter(|_| self.weather_valid(w, a));
-        if !st.arrival_told && wind.is_some() {
-            return Some(Next::Say(Action::WindAndRunway {
-                runway: Some(runway),
-                wind,
-            }));
+        if !st.arrival_told {
+            if let Some(p) = approach {
+                return Some(Next::Say(Action::ExpectApproach {
+                    name: p.name.clone(),
+                    runway,
+                }));
+            }
+            let wind = self.wind(w).filter(|_| self.weather_valid(w, a));
+            if wind.is_some() {
+                return Some(Next::Say(Action::WindAndRunway {
+                    runway: Some(runway),
+                    wind,
+                }));
+            }
         }
         let target = self.descent_target(w, s, a);
         if time_to_descend(w.ac.alt_msl_ft, target, d)
@@ -155,16 +167,43 @@ impl Engine {
             return None;
         }
         match approach {
-            Some(p) => Some(Next::Say(Action::ClearApproach {
-                name: p.name.clone(),
-                runway,
-                altimeter: self
-                    .altimeter(w)
-                    // Given with the descent already.
-                    .filter(|_| self.weather_valid(w, a) && st.assigned.alt_ft != Some(target)),
-            })),
-            None => self.vector(w, a, &runway).map(Next::Say),
+            Some(p) if self.can_intercept(w, a, &runway) => {
+                Some(Next::Say(Action::ClearApproach {
+                    name: p.name.clone(),
+                    runway,
+                    altimeter: self.new_altimeter(w, a),
+                }))
+            }
+            _ => self.vector(w, a, &runway).map(Next::Say),
         }
+    }
+
+    /// On a course that meets the final, or bound for the fix where the procedure starts.
+    pub(crate) fn can_intercept(&self, w: &World, a: &Airport, runway: &str) -> bool {
+        let Some(v) = final_view(w, a, runway) else {
+            return false;
+        };
+        let first = self
+            .approach_for(a, runway)
+            .and_then(|p| p.first_fix.as_ref());
+        let start = first.and_then(|id| self.fixes(w).find(|f| f.0 == id)?.1);
+        if let (Some(start), Some((_, to, _))) = (start, self.st.leg)
+            && distance_nm(start, to) < 0.5
+        {
+            return true;
+        }
+        let (side, off) = (v.aside_nm.abs(), v.off_deg.abs());
+        if side < 0.5 && off <= 30.0 {
+            return v.to_go_nm > 0.0;
+        }
+        let closing = v.aside_nm * v.off_deg < 0.0 && (15.0..=50.0).contains(&off);
+        closing && v.to_go_nm - side / off.to_radians().tan() > 4.0
+    }
+
+    /// The altimeter setting, when it is not the one said last.
+    pub(crate) fn new_altimeter(&self, w: &World, a: &Airport) -> Option<Altimeter> {
+        self.altimeter(w)
+            .filter(|q| self.weather_valid(w, a) && self.st.qnh_told != Some(*q))
     }
 
     /// Next heading towards the final course: the start of a 10 NM final, then a 30 degree cut.

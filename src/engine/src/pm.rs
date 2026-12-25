@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use atc_contracts::atc::{Action, Phase, Role, Station};
 use atc_contracts::guard::SimCommand;
-use atc_phrase::PmOrder;
+use atc_phrase::{PmOrder, station_name};
 
 use crate::World;
 use crate::state::{Alert, Emergency, Engine, Output, SilentReason};
@@ -140,7 +140,7 @@ impl Pm {
                 let Some(s) = e.wanted_station(w) else {
                     return talk("Não há frequência nova para sintonizar.");
                 };
-                let mut acts = talk(&format!("{}, {}.", s.name, mhz(s.freq)));
+                let mut acts = talk(&format!("{}, {}.", name(e, &s), mhz(s.freq)));
                 acts.extend(tune(e, w, &s).filter(|_| proposes).map(PmAct::Propose));
                 acts
             }
@@ -187,7 +187,7 @@ impl Pm {
             return;
         }
         if let Some(s) = e.st.expected.as_ref().filter(|_| !e.st.ended) {
-            let next = format!("O próximo é {}, {}.", s.name, mhz(s.freq));
+            let next = format!("O próximo é {}, {}.", name(e, s), mhz(s.freq));
             self.warn(
                 format!("Ninguém atende nesta frequência. {next}"),
                 w.now,
@@ -241,6 +241,11 @@ impl Pm {
     }
 }
 
+/// As the controllers of this profile say it.
+fn name(e: &Engine, s: &Station) -> String {
+    station_name(s, e.cfg.profile)
+}
+
 fn tune(e: &Engine, w: &World, s: &Station) -> Option<SimCommand> {
     let r = e.transmitter(w).filter(|r| r.available && r.status_ok)?;
     let com = r.index;
@@ -254,8 +259,15 @@ fn tune(e: &Engine, w: &World, s: &Station) -> Option<SimCommand> {
 /// Sentence for the pilot about one output.
 fn warning(o: &Output, e: &Engine, w: &World) -> Option<String> {
     Some(match o {
-        Output::Acknowledged(Action::Handoff { name, freq, .. }) => {
-            format!("Troque para {name}, {}.", mhz(*freq))
+        Output::Acknowledged(Action::Handoff {
+            name: said, freq, ..
+        }) => {
+            let to = e.st.handoff.as_ref().map(|h| name(e, &h.to));
+            format!(
+                "Troque para {}, {}.",
+                to.unwrap_or(said.clone()),
+                mhz(*freq)
+            )
         }
         Output::PhaseChanged {
             to: Phase::Final, ..
@@ -271,7 +283,7 @@ fn warning(o: &Output, e: &Engine, w: &World) -> Option<String> {
         }
         Output::Silent(why) => match why {
             SilentReason::Ambiguous(who) => {
-                let names: Vec<&str> = who.iter().map(|s| s.name.as_str()).collect();
+                let names: Vec<String> = who.iter().map(|s| name(e, s)).collect();
                 format!("Frequência compartilhada: {}.", names.join(", "))
             }
             SilentReason::Uncontrolled => {

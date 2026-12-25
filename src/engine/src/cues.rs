@@ -222,6 +222,12 @@ impl Engine {
                     due.push(self.call_in(w));
                 }
             }
+            // Asked to report it.
+            P::Final if is_radar(s.role) && active && st.approach_cleared => {
+                if let Some(runway) = st.arr_runway.clone() {
+                    due.push(PilotRequest::Established { runway });
+                }
+            }
             _ if is_radar(s.role) && !w.ac.on_ground => {
                 if st.radar_contact.as_ref() != Some(&s.id) || !active {
                     due.push(self.call_in(w));

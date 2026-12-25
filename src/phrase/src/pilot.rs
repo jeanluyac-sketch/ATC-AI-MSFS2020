@@ -5,7 +5,8 @@ use atc_contracts::atc::{Action, ClearanceVerb, Item, Rendered};
 use crate::numbers::{self as num, Say};
 use crate::parse::Intent;
 use crate::render::{
-    Phrase, RenderCtx, approach_clearance, approach_name, climb, runway_clearance, taxi_route,
+    Phrase, RenderCtx, approach_clearance, approach_name, climb, descend, runway_clearance,
+    taxi_route, taxi_to_hold,
 };
 use crate::station::name_for;
 use crate::words::phonetic;
@@ -244,17 +245,20 @@ pub fn pilot_readback(action: &Action, ctx: &RenderCtx) -> Rendered {
             altimeter,
             ..
         } => {
-            if let Some(r) = runway {
-                p.item(&Item::Runway(r.clone()));
+            let to_hold = taxi_to_hold(&mut p, runway.as_deref(), hold_short.as_deref(), vias);
+            if !to_hold {
+                if let Some(r) = runway {
+                    p.item(&Item::Runway(r.clone()));
+                }
+                taxi_route(&mut p, vias, parking.as_deref());
             }
-            taxi_route(&mut p, vias, parking.as_deref());
             for r in crossings {
                 p.cross(r);
             }
             if let Some(a) = altimeter {
                 p.item(&Item::Altimeter(*a));
             }
-            if let Some(h) = hold_short {
+            if let Some(h) = hold_short.as_ref().filter(|_| !to_hold) {
                 p.hold_short(h);
             }
         }
@@ -282,12 +286,7 @@ pub fn pilot_readback(action: &Action, ctx: &RenderCtx) -> Rendered {
         }
         Action::Climb { alt_ft } => climb(&mut p, *alt_ft),
         Action::Descend { alt_ft, altimeter } => {
-            let a = p.altitude(*alt_ft);
-            if p.faa() {
-                p.say("descend and maintain {}", &[&a]);
-            } else {
-                p.tr("descend to {}", "desça para {}", &[&a]);
-            }
+            descend(&mut p, *alt_ft);
             if let Some(a) = altimeter {
                 p.item(&Item::Altimeter(*a));
             }
@@ -310,6 +309,14 @@ pub fn pilot_readback(action: &Action, ctx: &RenderCtx) -> Rendered {
             let name = p.name(&name_for(name, role, p.lang));
             let f = num::frequency(*freq, ctx.profile);
             p.say("{} {}", &[&name, &f]);
+        }
+        Action::ExpectApproach { name, runway } => {
+            let name = p.name(&approach_name(name, runway));
+            p.tr(
+                "expecting {} approach",
+                "esperando aproximação {}",
+                &[&name],
+            );
         }
         Action::HoldPosition => p.tr("holding position", "mantendo posição", &[]),
         Action::ContinueApproach { .. } => {

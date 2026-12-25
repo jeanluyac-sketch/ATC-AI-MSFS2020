@@ -613,11 +613,8 @@ impl Engine {
                     .filter(|_| !surface)
                 {
                     Some(alt_ft) => {
-                        let near = self.arr(w).is_some_and(|a| self.weather_valid(w, a));
-                        vec![Action::Descend {
-                            alt_ft,
-                            altimeter: self.altimeter(w).filter(|_| near),
-                        }]
+                        let altimeter = self.arr(w).and_then(|a| self.new_altimeter(w, a));
+                        vec![Action::Descend { alt_ft, altimeter }]
                     }
                     None => not_now(),
                 }
@@ -653,11 +650,21 @@ impl Engine {
                     return not_now();
                 }
                 match self.approach_for(a, &runway) {
-                    Some(x) if p.intent == I::RequestApproach => vec![Action::ClearApproach {
-                        name: x.name.clone(),
-                        runway,
-                        altimeter: self.altimeter(w).filter(|_| self.weather_valid(w, a)),
-                    }],
+                    Some(x) if p.intent == I::RequestApproach => {
+                        let name = x.name.clone();
+                        vec![if self.can_intercept(w, a, &runway) {
+                            let altimeter = self.new_altimeter(w, a);
+                            Action::ClearApproach {
+                                name,
+                                runway,
+                                altimeter,
+                            }
+                        } else {
+                            // First a heading to the final course.
+                            self.vector(w, a, &runway)
+                                .unwrap_or(Action::ExpectApproach { name, runway })
+                        }]
+                    }
                     _ => self.vector(w, a, &runway).map_or_else(not_now, |v| vec![v]),
                 }
             }),

@@ -113,6 +113,8 @@ struct Scanner<'a> {
     slot: Slot,
     gap: usize,
     stranger: bool,
+    /// The runway to come is the limit of a taxi, "holding point runway 27", and so its end too.
+    point: bool,
     /// Slot of the last number, for a second value said without repeating the word.
     last: Slot,
     /// Items before this index may be replaced by what follows a correction.
@@ -129,6 +131,7 @@ pub fn scan(t: &[Token], ctx: &ParseCtx) -> Scan {
         gap: 0,
         stranger: false,
         last: Slot::None,
+        point: false,
         correcting: None,
     };
     let limits = s.limits();
@@ -248,6 +251,10 @@ impl Scanner<'_> {
                 {
                     self.out.doubts += 1;
                 }
+                Kind::Word("" | "skip" | "hold") if self.holding_point(i) => {
+                    self.set(Slot::Short);
+                    self.point = true;
+                }
                 Kind::Word("" | "skip") => {}
                 Kind::Word("correction") => self.correction(i),
                 Kind::Word("left" | "right" | "center") => self.loose_side(i),
@@ -353,6 +360,14 @@ impl Scanner<'_> {
         let measured = next.is_some_and(|t| t.is("miles") || t.is("oclock"));
         match item {
             Some(item) => {
+                if let Item::HoldShort(r) = &item
+                    && std::mem::take(&mut self.point)
+                {
+                    let end = Item::Runway(r.clone());
+                    if !self.out.items.contains(&end) {
+                        self.out.items.push(end);
+                    }
+                }
                 if !self.out.items.contains(&item) {
                     let same_kind = |old: &Item| discriminant(old) == discriminant(&item);
                     let rival = self.slot == Slot::None && self.out.items.iter().any(same_kind);
@@ -384,6 +399,20 @@ impl Scanner<'_> {
                 .find(|t| t.kind != Kind::Unknown)
                 .is_some_and(|t| matches!(&t.kind, Kind::Num(n) if n.frac.is_some()));
         (!other && !station).then_some(side)
+    }
+
+    /// At "point" of "taxi to holding point" or at "espera" of "taxie até o ponto de espera".
+    fn holding_point(&self, i: usize) -> bool {
+        let before = |raw: &str, back: usize| {
+            let from = i.saturating_sub(back);
+            self.t[from..i].iter().any(|t| t.raw == raw)
+        };
+        let here = match self.t[i].raw.as_str() {
+            "point" => before("holding", 1) || before("hold", 1),
+            "espera" => before("ponto", 2),
+            _ => false,
+        };
+        here && self.t[..i].iter().any(|t| t.is("taxi"))
     }
 
     fn near(&self, i: usize, back: usize, ahead: usize, concepts: &[&str]) -> bool {

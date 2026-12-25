@@ -168,6 +168,12 @@ fn compare(
     for t in &want.tokens {
         let said = match &t.kind {
             Kind::Word("" | "greet") => true,
+            // "climb to 5000 feet" is as good as "climb to altitude 5000 feet".
+            Kind::Word("altitude")
+                if concepts.contains("climb") || concepts.contains("descend") =>
+            {
+                true
+            }
             Kind::Word(c) => concepts.contains(c),
             Kind::Unknown => got_raws.contains(&t.raw),
             _ => true,

@@ -126,6 +126,10 @@ fn actions() -> Vec<Action> {
                 runway: runway.clone(),
                 altimeter: None,
             },
+            A::ExpectApproach {
+                name: format!("ILS {r}"),
+                runway: runway.clone(),
+            },
             A::WindAndRunway {
                 runway: Some(runway.clone()),
                 wind: wind(120, 15),
@@ -328,7 +332,7 @@ fn actions() -> Vec<Action> {
         out.push(A::Unable { reason });
     }
     let names: std::collections::BTreeSet<_> = out.iter().map(Action::name).collect();
-    assert_eq!(names.len(), 41);
+    assert_eq!(names.len(), 42);
     out
 }
 
@@ -665,12 +669,56 @@ fn exact_wording() {
     };
     assert_eq!(
         render(&taxi, &ctx(&cs, &st, Profile::FaaEn, 1)).spoken,
-        "November one two three alpha bravo, Boreal Approach, hello, runway four, taxi via alpha, bravo two, \
+        "November one two three alpha bravo, Boreal Approach, runway four, taxi via alpha, bravo two, \
          cross runway one three, hold short of runway four"
     );
     assert_eq!(
         render(&taxi, &ctx(&cs, &st, Profile::DeceaPt, 0)).written,
-        "N123AB, pista 04, táxi via A, B2, cruze a pista 13, mantenha antes da pista 04"
+        "N123AB, taxie até o ponto de espera da pista 04 via A, B2, cruze a pista 13"
+    );
+    assert_eq!(
+        render(&taxi, &ctx(&cs, &st, Profile::IcaoEn, 0)).written,
+        "N123AB, taxi to holding point runway 04 via A, B2, cross runway 13"
+    );
+    let descend = |alt_ft, profile| {
+        let altimeter = None;
+        let a = Action::Descend { alt_ft, altimeter };
+        render(&a, &ctx(&cs, &st, profile, 0)).written
+    };
+    assert_eq!(
+        descend(5000, Profile::IcaoEn),
+        "N123AB, descend to altitude 5000 ft"
+    );
+    assert_eq!(descend(24_000, Profile::IcaoEn), "N123AB, descend to FL240");
+    assert_eq!(
+        descend(5000, Profile::FaaEn),
+        "N123AB, descend and maintain 5000 ft"
+    );
+    let expect = Action::ExpectApproach {
+        name: "ILS 04".into(),
+        runway: "04".into(),
+    };
+    let qnh = Altimeter {
+        hpa: 1013,
+        inhg_x100: 2992,
+    };
+    let said = |p| render_with_altimeter(&expect, qnh, &ctx(&cs, &st, p, 0)).written;
+    assert_eq!(
+        said(Profile::IcaoEn),
+        "N123AB, expect ILS approach runway 04, QNH 1013"
+    );
+    assert_eq!(
+        said(Profile::DeceaPt),
+        "N123AB, espere aproximação ILS pista 04, ajuste 1013"
+    );
+    let stop = render_notice(
+        Notice::CancelTakeoff,
+        Some("traffic on the runway"),
+        &ctx(&cs, &st, Profile::IcaoEn, 0),
+    );
+    assert_eq!(
+        stop.written,
+        "N123AB, hold position, cancel takeoff, I say again, cancel takeoff, traffic on the runway"
     );
 }
 
@@ -710,6 +758,19 @@ fn recogniser_spellings() {
         ("taxi to runway 27", vec![I::Runway("27".into())]),
         ("hold short of runway 9 r", vec![I::HoldShort("09R".into())]),
         ("hold short two seven", vec![I::HoldShort("27".into())]),
+        (
+            "taxi to holding point runway two seven via alpha",
+            vec![
+                I::Runway("27".into()),
+                I::HoldShort("27".into()),
+                I::Via(vec!["A".into()]),
+            ],
+        ),
+        ("taxi to holding point A3", vec![I::HoldShort("A3".into())]),
+        (
+            "ready at holding point runway two seven",
+            vec![I::Runway("27".into())],
+        ),
         (
             "cross runways 04 and 13",
             vec![I::CrossRunway("04".into()), I::CrossRunway("13".into())],
@@ -953,7 +1014,7 @@ fn validator_rejects() {
         good.replace("bravo, cruze", "charlie, cruze"),
         good.replace("bravo, cruze", "Sierra, cruze"),
         good.replace("alfa, bravo, cruze", "bravo, alfa, cruze"),
-        good.replace("cruze a pista zero quatro, ", ""),
+        good.replace(", cruze a pista zero quatro", ""),
         good.replace(
             "cruze a pista zero quatro",
             "cruze a pista dois sete esquerda",
@@ -1314,7 +1375,7 @@ fn station_names_follow_the_profile() {
     );
     assert!(
         say.written
-            .starts_with("N123AB, Torre Aurora, olá, chame Controle Aurora em 119.1"),
+            .starts_with("N123AB, Torre Aurora, chame Controle Aurora em 119.1"),
         "{}",
         say.written
     );
