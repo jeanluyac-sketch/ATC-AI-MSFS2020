@@ -6,7 +6,7 @@ use crate::numbers::{Elem, Number, evaluate, number_like, number_word};
 use crate::parse::{CallsignMatch, ParseCtx};
 use crate::scan::{Scan, scan};
 use crate::station::name_for;
-use crate::words::{PAIRS, concept, fold, fuzzy_concept, letter_of};
+use crate::words::{PAIRS, concept, fold, fuzzy_concept, letter_like, letter_of};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -64,6 +64,9 @@ pub fn lex(text: &str, lang: Lang, ctx: &ParseCtx, tolerant: bool) -> Lexed {
         classify(t, lang, &names, tolerant);
     }
     let station_at = hide_known_stations(&mut tokens, ctx);
+    if tolerant {
+        tokens = misspelt_letters(tokens, lang, &names);
+    }
     let reading = choose_reading(&tokens, ctx, lang, tolerant);
     let after_station = reading.after_station
         || station_at.is_some_and(|s| reading.callsign_at.is_none_or(|c| s < c));
@@ -408,6 +411,192 @@ fn homophone(raw: &str) -> Option<u8> {
     }
 }
 
+/// Letters whose names the recogniser misspelt ("mak", "makoscar"), only where letters are expected:
+/// inside a spelled call sign, or after "via", "taxi", "information" and "stand".
+fn misspelt_letters(tokens: Vec<Token>, lang: Lang, names: &[String]) -> Vec<Token> {
+    let letters: Vec<Option<Vec<Kind>>> = tokens
+        .iter()
+        .map(|t| {
+            let known = matches!(t.kind, Kind::Letter(_) | Kind::Num(_) | Kind::Gap)
+                || concept(&t.raw, lang).is_some()
+                || number_word(&t.raw, lang).is_some()
+                || matches!(t.kind, Kind::Piece(Elem::Lit { .. }))
+                || names.contains(&t.raw);
+            (!known).then(|| unglue(&t.raw, lang)).flatten()
+        })
+        .collect();
+    let digit = |t: &Token| {
+        matches!(
+            t.kind,
+            Kind::Piece(
+                Elem::Digit(_) | Elem::Teen(_) | Elem::Tens(_) | Elem::Lit { frac: None, .. }
+            )
+        )
+    };
+    let unit = |i: usize| {
+        matches!(tokens[i].kind, Kind::Letter(_)) || digit(&tokens[i]) || letters[i].is_some()
+    };
+    let last = tokens
+        .iter()
+        .rposition(|t| !matches!(t.kind, Kind::Word("" | "greet") | Kind::Gap))
+        .map_or(0, |i| i + 1);
+    let mut accept = vec![false; tokens.len()];
+    let mut from = 0;
+    while from < tokens.len() {
+        if !unit(from) {
+            from += 1;
+            continue;
+        }
+        let to = (from..tokens.len())
+            .find(|i| !unit(*i))
+            .unwrap_or(tokens.len());
+        let slot = from > 0
+            && ["via", "taxi", "info", "parking"]
+                .iter()
+                .any(|c| tokens[from - 1].is(c));
+        // At least two letters must have been written well.
+        let sure = (from..to)
+            .filter(|i| matches!(tokens[*i].kind, Kind::Letter(_)))
+            .count();
+        let glued = (from..to)
+            .filter(|i| letters[*i].as_ref().is_some_and(|l| l.len() > 1))
+            .count();
+        let callsign = sure + glued >= 2 && (from <= 5 || to >= last);
+        for i in from..to {
+            let whole = letters[i]
+                .as_ref()
+                .is_none_or(|l| !l.contains(&Kind::Unknown));
+            accept[i] = callsign || slot && whole;
+        }
+        from = to;
+    }
+    let mut out = Vec::with_capacity(tokens.len() + 2);
+    for ((t, kinds), accept) in tokens.into_iter().zip(letters).zip(accept) {
+        match kinds {
+            Some(kinds) if accept => {
+                for (k, kind) in kinds.into_iter().enumerate() {
+                    out.push(Token {
+                        raw: match &kind {
+                            Kind::Letter(c) => c.to_string(),
+                            _ => t.raw.clone(),
+                        },
+                        kind,
+                        brk: t.brk && k == 0,
+                        glued: false,
+                    });
+                }
+            }
+            _ => out.push(t),
+        }
+    }
+    out
+}
+
+/// One misspelt letter, or several letters and digits written together, all of them recognised.
+fn unglue(raw: &str, lang: Lang) -> Option<Vec<Kind>> {
+    if let Some((c, _)) = letter_like(raw) {
+        return Some(vec![Kind::Letter(c)]);
+    }
+    if !raw.is_ascii() || !(6..=40).contains(&raw.len()) {
+        return None;
+    }
+    let part = |p: &str| -> Option<(Kind, usize)> {
+        if let Some(e @ Elem::Digit(_)) = number_word(p, lang) {
+            return Some((Kind::Piece(e), 0));
+        }
+        if let Some(c) = letter_of(p) {
+            return Some((Kind::Letter(c), 0));
+        }
+        letter_like(p).map(|(c, d)| (Kind::Letter(c), d + 1))
+    };
+    // Cheapest way to write each beginning of the word.
+    let mut best: Vec<Option<(usize, Vec<Kind>)>> = vec![None; raw.len() + 1];
+    best[0] = Some((0, vec![]));
+    for to in 2..=raw.len() {
+        for from in to.saturating_sub(9)..=to - 2 {
+            let Some((cost, before)) = best[from].clone() else {
+                continue;
+            };
+            let Some((kind, more)) = part(&raw[from..to]) else {
+                continue;
+            };
+            if best[to].as_ref().is_none_or(|(c, _)| cost + more < *c) {
+                let mut kinds = before;
+                kinds.push(kind);
+                best[to] = Some((cost + more, kinds));
+            }
+        }
+    }
+    // One wrong part at most, and never only one part.
+    best.pop()?
+        .filter(|(cost, kinds)| *cost <= 2 && kinds.len() >= 2)
+        .map(|(_, kinds)| kinds)
+        .or_else(|| {
+            // "alphabo": a whole letter and the stump of another.
+            let at = (raw.len() - 3..=raw.len() - 2).find(|at| letter_of(&raw[..*at]).is_some())?;
+            Some(vec![Kind::Letter(letter_of(&raw[..at])?), Kind::Unknown])
+        })
+}
+
+/// The whole call sign with one position not understood ("zulu zulu delta mê oscar"). A position
+/// clearly heard as something else is another aircraft. Letters may also be missing, one at most,
+/// when the registration has only letters: "N12AB" is a registration, "ZZDM" is not.
+fn nearly_own(tokens: &[Token], units: &[String], cs: &Callsign, lang: Lang) -> Option<Said> {
+    let full = alphanumeric(&cs.written);
+    if cs.airline.is_some() || full.len() < 5 {
+        return None;
+    }
+    let unclear = |t: &Token| match t.kind {
+        Kind::Unknown | Kind::Piece(Elem::Garbled) => t.raw.len() > 1,
+        Kind::Word(_) => concept(&t.raw, lang).is_none(),
+        _ => false,
+    };
+    let last = tokens
+        .iter()
+        .rposition(|t| !matches!(t.kind, Kind::Word("" | "greet") | Kind::Gap))
+        .map_or(0, |i| i + 1);
+    let spelt = |t: &Token| matches!(t.kind, Kind::Letter(_) | Kind::Piece(_));
+    let only_letters = full.bytes().all(|b| b.is_ascii_alphabetic());
+    for from in 0..tokens.len() {
+        for at in 0..full.len() {
+            let (head, tail) = (&full[..at], &full[at + 1..]);
+            let Some(gap) = (if head.is_empty() {
+                Some(from)
+            } else {
+                spelled(units, from, head)
+            }) else {
+                continue;
+            };
+            let end = |i: usize| {
+                if tail.is_empty() {
+                    Some(i)
+                } else {
+                    spelled(units, i, tail)
+                }
+            };
+            let to = if tokens.get(gap).is_some_and(unclear) {
+                end(gap + 1)
+            } else if only_letters {
+                end(gap)
+            } else {
+                None
+            };
+            let Some(to) = to else { continue };
+            // More letters around it make it somebody else's.
+            let alone = (from == 0 || !matches!(tokens[from - 1].kind, Kind::Letter(_)))
+                && tokens.get(to).is_none_or(|t| !spelt(t));
+            if alone && (from <= 5 || to >= last) {
+                return Some(Said {
+                    from,
+                    to,
+                    full: true,
+                });
+            }
+        }
+    }
+    None
+}
+
 /// Characters a token adds to a call sign.
 fn callsign_chars(tokens: &[Token], i: usize, lang: Lang) -> String {
     match &tokens[i].kind {
@@ -528,6 +717,15 @@ fn choose_reading(tokens: &[Token], ctx: &ParseCtx, lang: Lang, tolerant: bool) 
             !tokens[s.from].glued && !prefixed
         })
         .collect();
+    let said = match &ctx.callsign {
+        Some(cs) if tolerant && !said.iter().any(|s| s.full) => {
+            match nearly_own(tokens, &units, cs, lang) {
+                Some(near) => vec![near],
+                None => said,
+            }
+        }
+        _ => said,
+    };
     // Forms that end at the same token are readings of the same words, the longest first.
     let mut ends: Vec<usize> = said.iter().map(|s| s.to).collect();
     ends.sort_unstable();

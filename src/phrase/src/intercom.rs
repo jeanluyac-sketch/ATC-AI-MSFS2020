@@ -243,7 +243,7 @@ pub fn hints(ctx: &ParseCtx, lang: Lang) -> Vec<String> {
     out.extend(ctx.vias.iter().map(|v| spell(v)));
     out.extend(ctx.names.iter().cloned());
     for (concept, words) in vocab(lang) {
-        if !matches!(*concept, "" | "greet") {
+        if !matches!(*concept, "" | "greet" | "skip") {
             out.extend(words.split(' ').map(str::to_string));
         }
     }

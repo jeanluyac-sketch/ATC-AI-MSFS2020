@@ -62,6 +62,102 @@ pub fn letter_of(raw: &str) -> Option<char> {
         .map(|(_, c)| *c)
 }
 
+/// How a word sounds, roughly, so that "maick", "mayk" and "maique" are one.
+fn sound(raw: &str) -> String {
+    let mut s = raw.replace('-', "");
+    for (a, b) in [
+        ("ph", "f"),
+        ("ch", "x"),
+        ("sh", "x"),
+        ("qu", "k"),
+        ("q", "k"),
+        ("ck", "k"),
+        ("c", "k"),
+        ("y", "i"),
+        ("w", "v"),
+        ("h", ""),
+    ] {
+        s = s.replace(a, b);
+    }
+    let mut out = String::new();
+    for c in s.chars() {
+        if !out.ends_with(c) {
+            out.push(c);
+        }
+    }
+    if out.len() > 2 && out.ends_with(['a', 'e', 'i', 'o', 'u']) {
+        out.pop();
+    }
+    out
+}
+
+/// Every known spelling of a letter with its sound.
+fn letter_sounds() -> &'static [(String, char)] {
+    static SOUNDS: LazyLock<Vec<(String, char)>> = LazyLock::new(|| {
+        let table = |t: [&'static str; 26]| ('a'..='z').zip(t).map(|(c, w)| (w, c));
+        let words = table(PHONETIC_EN).chain(table(PHONETIC_PT));
+        words
+            .chain(PHONETIC_VARIANTS.iter().copied())
+            .map(|(w, c)| (sound(&fold(w)), c))
+            .collect()
+    });
+    &SOUNDS
+}
+
+/// Edits between two sounds. Recognisers mostly miss the vowels, so a consonant weighs double.
+fn sound_distance(a: &str, b: &str) -> usize {
+    let weight = |c: char| if "aeiou".contains(c) { 1 } else { 2 };
+    let b: Vec<char> = b.chars().collect();
+    let mut row = vec![0];
+    for c in &b {
+        row.push(row[row.len() - 1] + weight(*c));
+    }
+    for ca in a.chars() {
+        let mut diag = row[0];
+        row[0] += weight(ca);
+        for (j, cb) in b.iter().enumerate() {
+            let swap = if ca == *cb {
+                0
+            } else {
+                weight(ca).max(weight(*cb))
+            };
+            let best = (diag + swap)
+                .min(row[j + 1] + weight(ca))
+                .min(row[j] + weight(*cb));
+            diag = row[j + 1];
+            row[j + 1] = best;
+        }
+    }
+    row[b.len()]
+}
+
+/// The letter a misspelt word stands for, and how far it is. Only one clear winner counts.
+/// Ask only where a letter is expected: "mac" is an ordinary word elsewhere.
+pub fn letter_like(raw: &str) -> Option<(char, usize)> {
+    if !raw.is_ascii() || !(3..=MAX_WORD).contains(&raw.len()) {
+        return None;
+    }
+    let heard = sound(raw);
+    let mut best = [usize::MAX; 26];
+    for (known, c) in letter_sounds() {
+        let slot = &mut best[(*c as u8 - b'a') as usize];
+        *slot = sound_distance(&heard, known).min(*slot);
+    }
+    let (at, d) = best.iter().copied().enumerate().min_by_key(|(_, d)| *d)?;
+    let second = best
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at)
+        .map(|(_, d)| *d)
+        .min()?;
+    let max = match heard.len() {
+        0..=2 => 0,
+        3..=4 => 1,
+        _ => 2,
+    };
+    (d <= max && second >= d + 2 || d == 0 && second > 0).then_some(((b'a' + at as u8) as char, d))
+}
+
 /// "" marks filler words, "greet" courtesy; both are free in a validated text.
 const VOCAB_EN: &[(&str, &str)] = &[
     ("skip", "or its code number im well were weve"),
