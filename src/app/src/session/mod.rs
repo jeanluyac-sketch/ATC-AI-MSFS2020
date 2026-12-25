@@ -275,8 +275,7 @@ impl Session {
             store.start_flight(demo);
         }
         self.set_level(if demo { 3 } else { self.settings.pm_level });
-        self.check_voice();
-        self.warm_up();
+        self.retry_voice();
     }
 
     fn start_demo(&mut self) {

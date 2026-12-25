@@ -152,6 +152,16 @@ impl Session {
         }
     }
 
+    /// A new flight gives a voice that had failed another chance.
+    pub(super) fn retry_voice(&mut self) {
+        self.talk.told_broken = false;
+        if let Some(v) = &mut self.deps.voice {
+            v.retry();
+        }
+        self.check_voice();
+        self.warm_up();
+    }
+
     pub(super) fn voice_status(&self) -> VoiceStatus {
         let t = &self.talk;
         if let Some(percent) = t.downloading {
@@ -313,10 +323,7 @@ impl Session {
         };
         if self.talk.synth.take_if(|s| s.0 == id).is_some() {
             // The sentence is already in the conversation.
-            if !self.talk.told_broken {
-                self.talk.told_broken = true;
-                self.notify("A voz falhou. O voo continua por texto.");
-            }
+            self.tell_broken();
         } else if let Some(i) = self.talk.hearing.iter().position(|h| h.0 == id) {
             self.talk.hearing.remove(i);
             self.notify("A voz falhou e não consegui entender você. Escreva a mensagem.");
@@ -328,6 +335,12 @@ impl Session {
                 heard: String::new(),
                 understood: false,
             });
+        }
+    }
+
+    fn tell_broken(&mut self) {
+        if !std::mem::replace(&mut self.talk.told_broken, true) {
+            self.notify("A voz falhou. O voo continua por texto.");
         }
     }
 
@@ -439,7 +452,9 @@ impl Session {
     }
 
     fn enqueue(&mut self, speech: Speech) {
-        if self.voice_works()
+        // With the voice gone the queue is emptied, and the pilot told, by `pump_speech`.
+        if self.talk.installed
+            && self.deps.audio.is_some()
             && !self.guard.stopped()
             && self.scale <= MAX_VOICE_SCALE
             && self.talk.relay.is_none()
@@ -509,8 +524,9 @@ impl Session {
         if self.pilot_has_the_turn() {
             return;
         }
-        if !self.voice_works() {
+        if !self.voice_works() && !self.talk.waiting.is_empty() {
             self.talk.waiting.clear();
+            self.tell_broken();
         }
         if let Some(audio) = &mut self.deps.audio
             && !audio.busy()
