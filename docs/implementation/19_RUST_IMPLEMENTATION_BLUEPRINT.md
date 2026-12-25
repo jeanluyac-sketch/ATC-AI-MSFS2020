@@ -262,8 +262,8 @@ pub mod synthetic { pub fn alpha() -> RawAirport; pub fn bravo() -> RawAirport; 
 - `RunwayMemory` guarda a última pista e desde quando a candidata nova é melhor (histerese de 10 min).
 - Rota: Dijkstra por (nó, aresta de chegada) com os custos do doc 07 §3.5.2. Cruzamento de pista exige `allow_crossings`; sem permissão devolve `TaxiError::CrossingRequired(Vec<String>)`.
 - **Aeroportos fictícios** (`synthetic`), no Atlântico Sul, longe de qualquer aeroporto real, nomes que dizem "Fictício":
-  - `ZZAA` "Aurora Ficticio", 300 ft: pistas 09/27 (3.000 m, ILS) e 04/22 (1.800 m) que não se cruzam; vias A, B, C, D e E, com um trajeto que **precisa** cruzar a 04/22, um trecho curto sem nome, uma via `CLOSED`; 8 posições com um rótulo duplicado; ATIS, Clearance, Ground, Tower, Departure e Approach; SID e STAR. Calibração H1.
-  - `ZZBB` "Boreal Ficticio", 1.200 ft, a cerca de 110 NM: pista única 15/33, sem Clearance (delegação para Ground) e sem Departure; `BIAS` na hipótese H6, para provar a calibração.
+  - `ZZAA` "Aurora", 300 ft: pistas 09/27 (3.000 m, ILS) e 04/22 (1.800 m) que não se cruzam; vias A, B, C, D e E, com um trajeto que **precisa** cruzar a 04/22, um trecho curto sem nome, uma via `CLOSED`; 8 posições com um rótulo duplicado; ATIS, Clearance, Ground, Tower, Departure e Approach; SID e STAR. Calibração H1.
+  - `ZZBB` "Boreal", 1.200 ft, a cerca de 110 NM: pista única 15/33, sem Clearance (delegação para Ground) e sem Departure; `BIAS` na hipótese H6, para provar a calibração.
   - `ZZCC` "Campo Ficticio": pista única, só CTAF, sem grafo de táxi (nível `NO_GRAPH`).
   - Uma estação Center no aeroporto `ZZAA` e outra em `ZZBB`.
 
