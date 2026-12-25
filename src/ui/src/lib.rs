@@ -11,18 +11,18 @@ mod generated {
     slint::include_modules!();
 }
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use atc_contracts::atc::{Lang, Profile, Station};
 use atc_contracts::geo::distance_nm;
 use atc_contracts::sim::{FlightPlan, FlightRules};
 use atc_contracts::ui::{
-    AircraftSummary, ApiKey, ItemCheck, MapModel, MapOverlay, PttBinding, PttKind, Settings, Strip,
-    StripState, UiCommand, UiModel, UiRadio, UiStation, WindowPlace,
+    AircraftSummary, ApiKey, Conn, ItemCheck, MapModel, MapOverlay, PttBinding, PttKind, Settings,
+    Strip, StripState, UiCommand, UiModel, UiRadio, UiStation, WindowPlace,
 };
 use generated::*;
 use place::Placer;
@@ -45,9 +45,18 @@ const VOICE_MB_EN: u32 = 227;
 const VOICE_MB_PT: u32 = 226;
 
 const FULL: LogicalSize = LogicalSize::new(1180.0, 740.0);
-/// Below this the window shows the compact layout, as in `main.slint`.
+/// Least size of the layout of three columns and of the one of a single column, at normal text size.
+const FULL_MIN: LogicalSize = LogicalSize::new(900.0, 600.0);
 const NARROW_MIN: LogicalSize = LogicalSize::new(560.0, 480.0);
-const COMPACT: LogicalSize = LogicalSize::new(420.0, 190.0);
+const COMPACT: LogicalSize = LogicalSize::new(420.0, 236.0);
+/// `App.layout`: 0 three columns, 1 one column, 2 compact.
+const COMPACT_LAYOUT: i32 = 2;
+
+/// Clicks on the main button right after it changed were meant for the old one.
+const SETTLE: Duration = Duration::from_millis(600);
+
+/// Start of the message of the session about the missing piece of the simulator.
+const NO_DLL: &str = "Falta a SimConnect.dll";
 
 /// Shows the window until the user closes it.
 ///
@@ -109,6 +118,7 @@ fn open(
         settings,
         model: RefCell::new(None),
         step: RefCell::default(),
+        ready_at: Cell::new(Instant::now()),
     });
     show_settings(&window, &state.settings.borrow());
     connect_app(&window, &state);
@@ -116,6 +126,7 @@ fn open(
     if !placed && state.settings.borrow().compact {
         window.window().set_size(COMPACT);
     }
+    fit_text(&window, &state.settings.borrow());
     let mut lists = Lists::new(&window);
     let weak = window.as_weak();
     let kept = state.clone();
@@ -133,6 +144,7 @@ fn open(
                 bind(&window, &state, kind, binding);
             }
         }
+        fit_text(&window, &state.settings.borrow());
         lists.draw_map(&window, state.model.borrow().as_deref());
         if let Some(placer) = &state.placer {
             placer.start(&window, &state.settings.borrow());
@@ -152,10 +164,22 @@ struct State {
     model: RefCell<Option<Arc<UiModel>>>,
     /// The next step on the screen: its button does what the person read.
     step: RefCell<Step>,
+    /// The buttons of the next step ignore clicks before this.
+    ready_at: Cell<Instant>,
     placer: Option<Rc<Placer>>,
 }
 
 impl State {
+    /// Whether a click on the next step counts; the next one waits again.
+    fn settled(&self) -> bool {
+        let now = Instant::now();
+        let ready = now >= self.ready_at.get();
+        if ready {
+            self.ready_at.set(now + SETTLE);
+        }
+        ready
+    }
+
     fn send(&self, command: UiCommand) {
         // Fails only while the application is already closing.
         let _ = self.commands.send(command);
@@ -177,6 +201,37 @@ impl State {
             self.send(UiCommand::SaveSettings(Box::new(new)));
         }
     }
+}
+
+/// Layout and text size for a window of `size` logical pixels.
+///
+/// The text shrinks so that a complete layout fits, but never below its size on a screen without
+/// enlargement: a small screen enlarged by Windows would otherwise only have the compact layout.
+fn layout(size: (f32, f32), wanted: f32, screen: f32) -> (i32, f32) {
+    let least = (1.0 / screen).min(wanted);
+    let fits = |min: LogicalSize| (size.0 / min.width).min(size.1 / min.height);
+    for (kind, min) in [(0, FULL_MIN), (1, NARROW_MIN)] {
+        // Half a pixel lost in rounding does not change the layout.
+        if fits(min) >= least - 0.002 {
+            return (kind, fits(min).clamp(least, wanted));
+        }
+    }
+    (COMPACT_LAYOUT, fits(COMPACT).clamp(least, wanted))
+}
+
+fn fit_text(window: &MainWindow, settings: &Settings) {
+    let screen = window.window().scale_factor();
+    let size = window.window().size().to_logical(screen);
+    if size.width < 1.0 || size.height < 1.0 {
+        return;
+    }
+    let wanted = settings.ui_scale.clamp(0.8, 1.5);
+    let (mut kind, mut scale) = layout((size.width, size.height), wanted, screen);
+    if settings.compact {
+        (kind, scale) = (COMPACT_LAYOUT, wanted);
+    }
+    window.global::<App>().set_layout(kind);
+    window.global::<T>().set_scale(scale);
 }
 
 fn kind(radio: bool) -> PttKind {
@@ -206,8 +261,21 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
     });
     on!(s, on_typing(yes) => s.send(UiCommand::Typing(yes)));
     on!(s, on_do_step() => {
-        if let Some((_, command)) = &s.step.borrow().button {
+        if s.settled() && let Some((_, command)) = &s.step.borrow().button {
             s.send(command.clone());
+        }
+    });
+    let weak = window.as_weak();
+    on!(s, on_do_other() => {
+        if !s.settled() {
+            return;
+        }
+        match &s.step.borrow().other {
+            Some((_, Some(command))) => s.send(command.clone()),
+            Some((_, None)) => if let Some(w) = weak.upgrade() {
+                w.global::<App>().set_page(3);
+            },
+            None => {}
         }
     });
     on!(s, on_connect() => s.send(UiCommand::UseMsfs));
@@ -265,20 +333,14 @@ fn connect_app(window: &MainWindow, state: &Rc<State>) {
         let Some(window) = weak.upgrade() else {
             return;
         };
-        let size = window.window().size().to_logical(window.window().scale_factor());
         let mut new = s.settings.borrow().clone();
         // Too small for the other layouts looks compact, and the button must make it larger.
-        let k = new.ui_scale;
-        let small = size.width < NARROW_MIN.width * k || size.height < NARROW_MIN.height * k;
-        let dragged = small && !new.compact;
-        new.compact = !(new.compact || small);
+        new.compact = window.global::<App>().get_layout() != COMPACT_LAYOUT;
         window.global::<Cfg>().set_compact(new.compact);
         if let Some(placer) = &s.placer {
-            if dragged {
-                placer.forget_size();
-            }
             placer.apply(&window, &new);
         }
+        fit_text(&window, &new);
         s.save(new);
     });
 }
@@ -339,7 +401,6 @@ fn show_settings(window: &MainWindow, s: &Settings) {
     cfg.set_compact(s.compact);
     let scale = s.ui_scale.clamp(0.8, 1.5);
     cfg.set_scale(scale);
-    window.global::<T>().set_scale(scale);
     let (lang, mb) = match s.profile.lang() {
         Lang::En => ("inglês", VOICE_MB_EN),
         Lang::Pt => ("português", VOICE_MB_PT),
@@ -458,7 +519,15 @@ fn show_step(window: &MainWindow, state: &State, m: &UiModel) {
     let app = window.global::<App>();
     app.set_step_title(new.title.as_str().into());
     app.set_step_detail(new.detail.as_str().into());
+    app.set_step_note(new.note.into());
     app.set_step_button(new.button.as_ref().map_or("", |b| b.0).into());
+    app.set_step_other(new.other.as_ref().map_or("", |b| b.0).into());
+    let old = state.step.borrow();
+    // The distance in the sentence changes all the time; that is not another step.
+    if (&old.title, &old.button) != (&new.title, &new.button) {
+        state.ready_at.set(Instant::now() + SETTLE);
+    }
+    drop(old);
     state.step.replace(new);
 }
 
@@ -563,7 +632,14 @@ impl Lists {
         app.set_stopped(m.stopped);
         app.set_voice(format::voice(&m.voice).into());
         app.set_ai(format::ai(&m.ai).into());
-        app.set_active_name(m.active.as_ref().map_or("", |s| &s.name).into());
+        let tuned = m.radios.iter().find(|r| Some(r.index) == m.transmitter);
+        let tuned = tuned.map(|r| match &r.status {
+            UiStation::Resolved => r.station.clone().unwrap_or_default(),
+            UiStation::Ambiguous(_) => "Escolha com quem falar".into(),
+            UiStation::Unknown => "Frequência sem estação".into(),
+            UiStation::Off => "Rádio desligado".into(),
+        });
+        app.set_talking_to(tuned.unwrap_or_default().into());
 
         app.set_next_name(m.expected.as_ref().map_or("", |s| &s.name).into());
         let next = m.expected.as_ref().map(|s| s.freq);
@@ -572,6 +648,17 @@ impl Lists {
 
         let squawk = |code: Option<u16>| code.map(|c| format!("{c:04}")).unwrap_or_default();
         app.set_squawk_assigned(squawk(m.assigned_squawk).into());
+        // Given and not read back yet: only the strip has it.
+        let waiting = m
+            .strips
+            .iter()
+            .rev()
+            .filter(|s| s.state == StripState::Pending);
+        let waiting = waiting
+            .flat_map(|s| &s.items)
+            .find(|i| i.label == "Transponder");
+        let waiting = waiting.filter(|_| m.assigned_squawk.is_none());
+        app.set_squawk_waiting(waiting.map_or("", |i| i.value.as_str()).into());
         app.set_squawk_now(squawk(m.aircraft.as_ref().and_then(|a| a.squawk)).into());
 
         let (files, progress) = format::voice_files(&m.voice);
@@ -607,9 +694,17 @@ impl Lists {
             app.set_dest_nm("".into());
         }
 
+        let no_dll = |m: &UiModel| m.alerts.iter().any(|a| a.starts_with(NO_DLL));
+        if no_dll(m) && !old.is_some_and(no_dll) {
+            // Stays until the person closes it, longer than the message of the session.
+            app.set_no_dll(true);
+        } else if matches!(m.conn, Conn::Connected { .. }) {
+            app.set_no_dll(false);
+        }
+        let shown: Vec<&String> = m.alerts.iter().filter(|a| !a.starts_with(NO_DLL)).collect();
         // More than two would push the text field out of a small window.
-        let mut alerts: Vec<String> = m.alerts.iter().take(2).cloned().collect();
-        if let (Some(last), more @ 1..) = (alerts.last_mut(), m.alerts.len().saturating_sub(2)) {
+        let mut alerts: Vec<String> = shown.iter().take(2).map(|a| a.to_string()).collect();
+        if let (Some(last), more @ 1..) = (alerts.last_mut(), shown.len().saturating_sub(2)) {
             *last += &format!(" (e mais {more})");
         }
         sync(&self.alerts, alerts.into_iter().map(Into::into).collect());
@@ -691,6 +786,7 @@ impl Lists {
     fn draw_map(&mut self, window: &MainWindow, m: Option<&UiModel>) {
         let app = window.global::<App>();
         let Some((m, map)) = m.and_then(|m| Some((m, m.map.as_ref()?))) else {
+            app.set_map_note("".into());
             app.set_has_map(false);
             self.drawn = None;
             return;
@@ -701,6 +797,12 @@ impl Lists {
             return;
         }
         let view = map::View::new(map, &m.overlay, size, app.get_zoom().into());
+        let away = m.overlay.aircraft.is_none_or(|(p, _)| !view.shows(p));
+        app.set_map_note(if away {
+            format!("{}: seu avião está fora do mapa", map.icao).into()
+        } else {
+            SharedString::default()
+        });
         let still = self
             .drawn
             .as_ref()
@@ -870,27 +972,38 @@ fn strip_data(s: &Strip, m: &UiModel) -> StripData {
             }
         }
     }
-    let values = s.items.iter().map(|i| i.value.as_str());
-    let summary: Vec<_> = std::iter::once(s.title.as_str()).chain(values).collect();
-    let superseded = s.state == StripState::Superseded;
+    // A number alone says nothing.
+    let value = |i: &atc_contracts::ui::StripItem| match i.label.as_str() {
+        label @ ("Box" | "Vento" | "Transponder") => {
+            format!("{} {}", label.to_lowercase(), i.value)
+        }
+        "QNH" => format!("QNH {}", i.value),
+        _ => i.value.clone(),
+    };
+    let summary: Vec<_> = std::iter::once(s.title.clone())
+        .chain(s.items.iter().map(value))
+        .collect();
+    let ending = match s.state {
+        StripState::Superseded => " (substituída)",
+        StripState::Unconfirmed => " (sem confirmação)",
+        StripState::Pending | StripState::Done => "",
+    };
+    let role = known.map_or_else(
+        || format::role_from_name(&s.station),
+        |st| format::role(st.role),
+    );
+    let words = s.items.iter().map(|i| format!("{} {}", i.label, i.value));
+    let words: Vec<_> = std::iter::once(s.title.clone()).chain(words).collect();
     StripData {
-        role: known
-            .map_or_else(
-                || format::role_from_name(&s.station),
-                |st| format::role(st.role),
-            )
-            .into(),
+        role: role.into(),
+        role_name: format::role_name(role).into(),
+        note: step::explain(&words.join(" ")).into(),
         station: s.station.as_str().into(),
         title: s.title.as_str().into(),
         lines: rows(lines.into_iter().map(|l| ItemLine { items: rows(l) })),
         pending: s.state == StripState::Pending,
-        superseded,
-        summary: format!(
-            "{}{}",
-            summary.join(" · "),
-            if superseded { " (substituída)" } else { "" }
-        )
-        .into(),
+        superseded: !ending.is_empty(),
+        summary: format!("{}{ending}", summary.join(" · ")).into(),
     }
 }
 
@@ -925,6 +1038,21 @@ mod tests {
     use atc_contracts::sim::Waypoint;
 
     use super::*;
+
+    #[test]
+    fn enlarged_small_screens_have_a_complete_layout() {
+        // 1366x697 pixels, the window maximised on a 1366x768 screen.
+        for screen in [1.0, 1.25, 1.5, 1.75_f32] {
+            let (kind, scale) = layout((1366.0 / screen, 697.0 / screen), 1.0, screen);
+            assert_eq!(kind, 0, "{screen}");
+            assert!(scale * screen >= 1.0, "{screen}: {scale}");
+        }
+        assert_eq!(layout((1366.0, 697.0), 1.0, 1.0), (0, 1.0));
+        assert_eq!(layout((700.0, 688.0), 1.0, 1.0), (1, 1.0));
+        assert_eq!(layout((500.0, 688.0), 1.0, 1.0).0, COMPACT_LAYOUT);
+        // Large text gives way instead of taking the layout away.
+        assert_eq!(layout((1366.0, 697.0), 1.5, 1.0).0, 0);
+    }
 
     #[test]
     fn plan_is_checked_before_it_is_sent() {

@@ -309,6 +309,7 @@ component SettingsFlight inherits VerticalLayout {
             Btn { text: "+"; accessible-label: "Aumentar o texto"; clicked => { Cfg.scale = min(1.5, round(Cfg.scale * 10 + 1) / 10); Cfg.save(); } }
             Rectangle { horizontal-stretch: 1; }
         }
+        Help { text: "Se a janela for pequena, o texto diminui para tudo caber."; }
     }
 }
 
@@ -325,6 +326,34 @@ export component SettingsPage inherits Page {
         SettingsVoice { }
         SettingsFlight { }
         HorizontalLayout { alignment: start; Btn { text: "Sobre este aplicativo"; clicked => { App.page = 2; } } }
+    }
+}
+
+/// How to get the piece of the simulator that is missing.
+export component ConnectPage inherits Page {
+    title: "Como ligar ao MSFS 2020";
+    VerticalLayout {
+        spacing: T.f(12);
+        alignment: start;
+        Txt { text: "Falta uma peça gratuita da Microsoft, a SimConnect.dll. Ela liga outros programas ao jogo e vem no kit de desenvolvimento dele (SDK). Você só faz isto uma vez."; wrap: word-wrap; }
+        for s[i] in [
+            "No jogo, abra Opções, Geral, Desenvolvedores e ligue o Modo de Desenvolvedor.",
+            "No menu que aparece no alto da tela, abra Help e baixe o SDK. Depois, instale.",
+            "Na pasta onde o SDK foi instalado, abra SimConnect SDK e depois lib. Copie o arquivo SimConnect.dll.",
+            "Cole o arquivo na pasta do atc-ai.exe. Se preferir, escreva onde ele está em Configurações, Simulador.",
+            "Abra um voo no jogo e aperte Conectar.",
+        ]: HorizontalLayout {
+            spacing: T.f(10);
+            Num { text: i + 1; color: T.amber; font-size: T.f(20); font-weight: 700; width: T.f(20); vertical-alignment: top; }
+            Txt { text: s; wrap: word-wrap; horizontal-stretch: 1; }
+        }
+        Help { text: "Ajuda oficial: docs.flightsimulator.com"; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: T.f(8);
+            Btn { text: "Conectar"; fill: T.amber; ink: T.ink; bold: true; clicked => { App.no-dll = false; App.page = 0; App.connect(); } }
+            Btn { text: "Abrir Configurações"; clicked => { App.page = 1; } }
+        }
     }
 }
 

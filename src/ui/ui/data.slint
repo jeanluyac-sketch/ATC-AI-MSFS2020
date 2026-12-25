@@ -2,6 +2,9 @@ export struct ItemData { label: string, value: string, check: int }
 export struct ItemLine { items: [ItemData] }
 export struct StripData {
     role: string,
+    role-name: string,
+    /// A word of aviation in the strip, explained.
+    note: string,
     station: string,
     title: string,
     lines: [ItemLine],
@@ -49,7 +52,8 @@ export global App {
     in property <[StripData]> open-strips;
     in property <[StripData]> old-strips;
     in property <[RadioData]> radios;
-    in property <string> active-name;
+    /// Who hears the radio that transmits.
+    in property <string> talking-to;
     /// Radios on a frequency shared by several stations.
     in property <int> asking;
     in property <string> next-name;
@@ -57,6 +61,8 @@ export global App {
     in property <bool> next-tuned;
     in property <[ProposalData]> proposals;
     in property <string> squawk-assigned;
+    /// Given by the controller and not read back yet.
+    in property <string> squawk-waiting;
     in property <string> squawk-now;
     in property <[CueData]> cues;
     in property <[LogData]> log;
@@ -74,7 +80,9 @@ export global App {
     /// What to do now; `step-button` is empty when there is nothing to press.
     in property <string> step-title;
     in property <string> step-detail;
+    in property <string> step-note;
     in property <string> step-button;
+    in property <string> step-other;
     /// 0 map, 1 flight.
     in-out property <int> view;
     /// What is being typed; shared by every layout.
@@ -112,7 +120,13 @@ export global App {
     in property <[ShapeData]> traffic;
     in property <[ShapeData]> aircraft;
 
-    /// 0 flight, 1 settings, 2 about.
+    /// 0 three columns, 1 one column, 2 compact.
+    in property <int> layout;
+    /// The piece that connects to the simulator is missing.
+    in-out property <bool> no-dll;
+    /// Why the aircraft is not on the map.
+    in property <string> map-note;
+    /// 0 flight, 1 settings, 2 about, 3 start page, 4 how to connect.
     in-out property <int> page;
     in-out property <string> plan-error;
 
@@ -127,6 +141,7 @@ export global App {
     callback ptt-down(bool);
     callback ptt-up(bool);
     callback do-step();
+    callback do-other();
     callback typing(bool);
     callback send(bool, string);
     callback repeat();

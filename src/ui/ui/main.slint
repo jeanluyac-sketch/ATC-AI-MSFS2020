@@ -1,7 +1,7 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { T, Txt, Num, Btn, Field, Mark, Ptt, KeyScroll } from "theme.slint";
 import { App, Cfg, StripData, RadioData, CueData } from "data.slint";
-import { SettingsPage, AboutPage, VoiceBox } from "settings.slint";
+import { SettingsPage, AboutPage, ConnectPage, VoiceBox } from "settings.slint";
 export { App, Cfg, T }
 
 component Heading inherits Txt {
@@ -84,6 +84,29 @@ component AlertBar inherits Rectangle {
     }
 }
 
+/// Stays until closed: without this piece there is no simulator.
+component NoDllBar inherits Rectangle {
+    in property <bool> brief;
+    background: T.amber;
+    HorizontalLayout {
+        padding: T.f(5); padding-left: T.f(12); padding-right: T.f(12);
+        spacing: T.f(8);
+        VerticalLayout { alignment: center; Mark { kind: 4; } }
+        Txt {
+            text: root.brief ? "Falta a SimConnect.dll, peça gratuita do jogo." : "Falta uma peça gratuita da Microsoft para ligar ao MSFS 2020 (SimConnect.dll).\nA demonstração funciona sem ela.";
+            color: T.ink; font-weight: 700; wrap: word-wrap; horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: root.brief ? "Como obter" : "Ver passo a passo"; clicked => { App.page = 4; } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Btn { text: "Fechar"; clicked => { App.no-dll = false; } }
+        }
+    }
+}
+
 component OpenStrip inherits Rectangle {
     in property <StripData> d;
     background: T.paper;
@@ -99,7 +122,8 @@ component OpenStrip inherits Rectangle {
             VerticalLayout {
                 padding: T.f(7); padding-top: T.f(5); padding-bottom: T.f(5);
                 Txt { text: root.d.title; color: T.ink; font-weight: 700; font-size: T.f(14); wrap: word-wrap; }
-                Txt { text: root.d.station; color: T.paper-dim; font-size: T.f(11); overflow: elide; }
+                Txt { text: root.d.station + " (" + root.d.role + ": " + root.d.role-name + ")"; color: T.paper-dim; font-size: T.f(11); overflow: elide; }
+                if root.d.note != "": Txt { text: root.d.note; color: T.paper-dim; font-size: T.f(11); wrap: word-wrap; }
             }
             for l in root.d.lines: VerticalLayout {
                 Rectangle { height: 1px; background: T.paper-line; }
@@ -137,7 +161,7 @@ component OldStrip inherits HorizontalLayout {
         if !root.d.superseded: Mark { kind: 1; }
         if root.d.superseded: Rectangle { height: 1.5px; background: T.dim; }
     }
-    Num { text: root.d.role; color: T.dim; width: T.f(34); font-size: T.f(12); }
+    Txt { text: root.d.role-name; color: T.dim; width: T.f(68); font-size: T.f(11); overflow: elide; }
     Txt { text: root.d.summary; color: T.dim; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; }
 }
 
@@ -205,6 +229,13 @@ component MapView inherits Rectangle {
         commands: s.commands; fill: white; stroke: T.bg; stroke-width: 1.5px;
     }
     Txt { x: T.f(10); y: T.f(6); text: "N ↑"; color: T.dim; font-weight: 700; }
+    if App.map-note != "": Rectangle {
+        x: (parent.width - self.width) / 2; y: parent.height - self.height - T.f(8);
+        width: away.preferred-width + T.f(16); height: T.f(24);
+        background: T.bg;
+        border-radius: 3px;
+        away := Txt { text: App.map-note; color: T.amber; }
+    }
 }
 
 component Big inherits VerticalLayout {
@@ -469,7 +500,8 @@ component Radio inherits Rectangle {
                         VerticalLayout {
                             horizontal-stretch: 1;
                             Txt { text: "Pedido"; color: T.dim; font-size: T.f(11); }
-                            Num { text: App.squawk-assigned == "" ? "nenhum" : App.squawk-assigned; font-size: T.f(20); }
+                            Num { text: App.squawk-assigned != "" ? App.squawk-assigned : App.squawk-waiting != "" ? App.squawk-waiting : "nenhum"; font-size: T.f(20); }
+                            if App.squawk-waiting != "": Txt { text: "depois de repetir"; color: T.amber; font-size: T.f(11); }
                         }
                         VerticalLayout {
                             horizontal-stretch: 1;
@@ -510,7 +542,7 @@ component CueCard inherits Rectangle {
     }
     VerticalLayout {
         padding: T.f(8); padding-top: T.f(5); padding-bottom: T.f(5);
-        Txt { text: root.d.title; color: root.d.primary ? T.amber : T.dim; font-weight: 700; font-size: T.f(12); overflow: elide; }
+        Txt { text: root.d.title; color: root.d.primary ? T.amber : T.dim; font-weight: 700; font-size: T.f(12); wrap: word-wrap; }
         Txt {
             text: "“" + root.d.say + "”";
             font-size: T.f(root.d.primary ? 15 : 12);
@@ -525,7 +557,23 @@ component CueCard inherits Rectangle {
 }
 
 /// What to do now, with the button that does it.
+component StepButtons inherits HorizontalLayout {
+    in property <length> size: T.f(13);
+    in property <length> tall: T.f(34);
+    spacing: T.f(6);
+    if App.step-button != "": VerticalLayout {
+        alignment: center;
+        Btn { text: App.step-button; size: root.size; min-height: root.tall; fill: T.amber; ink: T.ink; bold: true; clicked => { App.do-step(); } }
+    }
+    if App.step-other != "": VerticalLayout {
+        alignment: center;
+        Btn { text: App.step-other; size: root.size; min-height: root.tall; clicked => { App.do-other(); } }
+    }
+}
+
 component StepCard inherits Rectangle {
+    /// No room for the explanation.
+    in property <bool> brief;
     background: T.panel;
     border-width: 1px;
     border-color: T.amber;
@@ -548,11 +596,9 @@ component StepCard inherits Rectangle {
                 color: App.step-button == "" ? T.dim : T.text;
                 wrap: word-wrap;
             }
+            if App.step-note != "" && !root.brief: Txt { text: App.step-note; font-size: T.f(11); color: T.dim; wrap: word-wrap; }
         }
-        if App.step-button != "": VerticalLayout {
-            alignment: center;
-            Btn { text: App.step-button; fill: T.amber; ink: T.ink; bold: true; min-height: T.f(34); clicked => { App.do-step(); } }
-        }
+        StepButtons { }
     }
 }
 
@@ -660,7 +706,7 @@ component Bottom inherits VerticalLayout {
     padding-top: T.f(4);
     spacing: T.f(6);
     HorizontalLayout {
-        height: T.f(82);
+        height: T.f(100);
         spacing: T.f(6);
         // The phrase to repeat can take three lines.
         StepCard { horizontal-stretch: 2; preferred-width: 1px; min-width: 0px; }
@@ -679,7 +725,8 @@ component Bottom inherits VerticalLayout {
 /// One column, for a window beside the simulator.
 component Narrow inherits VerticalLayout {
     in property <length> room;
-    property <bool> asks: App.proposals.length + App.asking > 0;
+    // Without room, a proposal is only on the card of the next step, which has its two answers.
+    property <bool> asks: App.asking > 0 || (!root.tight && App.proposals.length > 0);
     // What matters least leaves first: other phrases, the strip, and then the conversation while there is a question.
     property <bool> tight: self.room < T.f(470);
     padding: T.f(8);
@@ -698,7 +745,7 @@ component Narrow inherits VerticalLayout {
         if App.open-strips.length > 0: OpenStrip { d: App.open-strips[0]; }
         if App.open-strips.length == 0 && App.old-strips.length > 0: OldStrip { d: App.old-strips[0]; }
     }
-    StepCard { min-height: T.f(64); vertical-stretch: 0; }
+    StepCard { brief: root.tight; min-height: T.f(64); vertical-stretch: 0; }
     if App.cues.length > 0 && root.room >= T.f(560): Cues { height: T.f(62); }
     if !(root.tight && root.asks): Talk { }
     if !(root.tight && root.asks): LogView { vertical-stretch: 1; min-height: 0px; }
@@ -726,36 +773,43 @@ component StartCards inherits VerticalLayout {
     in property <bool> narrow;
     if !root.narrow: HorizontalLayout {
         spacing: T.f(18);
-        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
-        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
-        StartCard { title: "Configurar voz"; help: "Escolha o botão de falar, o microfone e o volume."; clicked => { App.page = 1; } }
+        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.page = 0; App.connect(); } }
+        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.page = 0; App.start-demo(); } }
+        StartCard { title: "Configurações"; help: "Voz, botão de falar, microfone, volume e outras opções."; clicked => { App.page = 1; } }
     }
     if root.narrow: VerticalLayout {
         spacing: T.f(10);
-        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.connect(); } }
-        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.start-demo(); } }
-        StartCard { title: "Configurar voz"; help: "Escolha o botão de falar, o microfone e o volume."; clicked => { App.page = 1; } }
+        StartCard { title: "Conectar ao MSFS 2020"; main: true; help: "Abra o simulador, entre num voo e clique aqui."; clicked => { App.page = 0; App.connect(); } }
+        StartCard { title: "Voo de demonstração"; help: "Veja um voo completo, com aeroportos inventados. Não precisa do simulador."; clicked => { App.page = 0; App.start-demo(); } }
+        StartCard { title: "Configurações"; help: "Voz, botão de falar, microfone, volume e outras opções."; clicked => { App.page = 1; } }
     }
 }
 
+component Language inherits Btn {
+    in property <int> id;
+    size: T.f(14);
+    min-height: T.f(38);
+    option: true;
+    selected: Cfg.profile == root.id;
+    clicked => { Cfg.profile = root.id; Cfg.save(); }
+}
+
 component Languages inherits VerticalLayout {
+    in property <bool> stacked;
     spacing: T.f(8);
-    Txt { text: "Em que idioma você quer falar no rádio?"; font-size: T.f(15); font-weight: 700; horizontal-alignment: center; }
-    HorizontalLayout {
+    Txt { text: "Em que idioma você quer falar no rádio?"; font-size: T.f(15); font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
+    if !root.stacked: HorizontalLayout {
         alignment: center;
         spacing: T.f(8);
-        for l in [
-            { name: "Português do Brasil", id: 2 },
-            { name: "Inglês internacional", id: 0 },
-            { name: "Inglês dos Estados Unidos", id: 1 },
-        ]: Btn {
-            text: l.name;
-            size: T.f(14);
-            min-height: T.f(38);
-            option: true;
-            selected: Cfg.profile == l.id;
-            clicked => { Cfg.profile = l.id; Cfg.save(); }
-        }
+        Language { text: "Português do Brasil"; id: 2; }
+        Language { text: "Inglês internacional"; id: 0; }
+        Language { text: "Inglês dos Estados Unidos"; id: 1; }
+    }
+    if root.stacked: VerticalLayout {
+        spacing: T.f(6);
+        Language { text: "Português do Brasil"; id: 2; }
+        Language { text: "Inglês internacional"; id: 0; }
+        Language { text: "Inglês dos Estados Unidos"; id: 1; }
     }
 }
 
@@ -769,12 +823,13 @@ component StartPage inherits Rectangle {
         padding-top: max(T.f(16), min(T.f(110), (root.height - T.f(440)) / 2));
         spacing: root.narrow ? T.f(16) : T.f(24);
         alignment: start;
-        VerticalLayout {
+        if root.height >= T.f(300): VerticalLayout {
             spacing: T.f(6);
             Txt { text: "Fale com os controladores do seu voo"; font-size: T.f(root.narrow ? 22 : 26); font-weight: 700; horizontal-alignment: center; wrap: word-wrap; }
             Txt { text: "Do portão ao portão: você pede, o controlador responde e a ficha mostra o que foi autorizado."; color: T.dim; horizontal-alignment: center; wrap: word-wrap; }
         }
-        Languages { }
+        if App.conn != 0: HorizontalLayout { alignment: center; Btn { text: "Voltar ao voo"; clicked => { App.page = 0; } } }
+        Languages { stacked: root.width < T.f(560); }
         StartCards { narrow: root.narrow; }
         if App.voice-state != 0: VoiceBox { }
         Rectangle {
@@ -793,6 +848,8 @@ component StartPage inherits Rectangle {
 }
 
 component Compact inherits Rectangle {
+    /// Something other than the flight.
+    property <bool> other: App.page != 0 || App.conn == 0;
     background: T.bg;
     VerticalLayout {
         Rectangle {
@@ -801,7 +858,7 @@ component Compact inherits Rectangle {
                 padding: T.f(4); padding-left: T.f(8);
                 spacing: T.f(8);
                 Txt {
-                    text: App.stopped ? "PARADO" : App.conn != 2 ? App.conn-text : App.active-name != "" ? App.active-name : "Nenhum controlador";
+                    text: App.stopped ? "PARADO" : App.conn != 2 ? App.conn-text : App.talking-to != "" ? App.talking-to : "Nenhum controlador";
                     font-weight: 700; overflow: elide; horizontal-stretch: 1;
                     color: App.stopped ? white : T.text;
                 }
@@ -809,7 +866,18 @@ component Compact inherits Rectangle {
                 StopBtn { }
             }
         }
-        VerticalLayout {
+        if root.other: Rectangle {
+            vertical-stretch: 1;
+            min-height: 0px;
+            if App.page == 1: SettingsPage { narrow: true; width: 100%; height: 100%; }
+            if App.page == 2: AboutPage { width: 100%; height: 100%; }
+            if App.page == 4: ConnectPage { width: 100%; height: 100%; }
+            if App.page == 3 || App.page == 0: VerticalLayout {
+                if App.no-dll: NoDllBar { brief: true; }
+                StartPage { narrow: true; vertical-stretch: 1; }
+            }
+        }
+        if !root.other: VerticalLayout {
             vertical-stretch: 1;
             padding: T.f(8); padding-top: T.f(3); padding-bottom: T.f(4);
             spacing: T.f(2);
@@ -823,13 +891,15 @@ component Compact inherits Rectangle {
                     Num { text: r.standby; color: T.dim; font-size: T.f(13); }
                 }
             }
+            // Never a button without what it does: the title takes as many lines as it needs.
+            Txt { text: App.step-title; color: T.amber; font-weight: 700; font-size: T.f(13); wrap: word-wrap; }
             HorizontalLayout {
                 spacing: T.f(6);
-                Txt { text: App.step-title; color: T.amber; font-weight: 700; font-size: T.f(12); overflow: elide; horizontal-stretch: 1; }
-                if App.step-button != "": Btn { text: App.step-button; size: T.f(12); min-height: T.f(24); fill: T.amber; ink: T.ink; bold: true; clicked => { App.do-step(); } }
+                Txt { text: App.step-detail; font-size: T.f(12); wrap: word-wrap; overflow: elide; height: T.f(34); horizontal-stretch: 1; }
+                StepButtons { size: T.f(12); tall: T.f(26); }
             }
-            if root.height >= T.f(300): LogView { vertical-stretch: 1; min-height: 0px; }
-            if root.height < T.f(300): Txt {
+            if root.height >= T.f(340): LogView { vertical-stretch: 1; min-height: 0px; }
+            if root.height < T.f(340): Txt {
                 text: App.log.length > 0 ? App.log[App.log.length - 1].who + ": " + App.log[App.log.length - 1].text : "";
                 font-size: T.f(12); overflow: elide; vertical-stretch: 1;
             }
@@ -859,15 +929,14 @@ export component MainWindow inherits Window {
     preferred-width: 1180px;
     preferred-height: 740px;
     min-width: 420px;
-    min-height: 190px;
+    min-height: 236px;
     always-on-top: Cfg.always-on-top || Cfg.compact;
-    // Same limits as `lib.rs`.
-    property <bool> small: Cfg.compact || self.width < T.f(560) || self.height < T.f(480);
-    property <bool> narrow: self.width < T.f(900) || self.height < T.f(600);
+    property <bool> small: App.layout == 2;
+    property <bool> narrow: App.layout == 1;
     property <bool> typing: App.draft != "";
     changed typing => { App.typing(self.typing); }
     init => { Palette.color-scheme = ColorScheme.dark; }
-    property <bool> settings-open: App.page == 1 && !self.small;
+    property <bool> settings-open: App.page == 1;
     changed settings-open => {
         if (self.settings-open) { App.refresh-devices(); }
         else if (Cfg.capturing != 0) { Cfg.cancel-capture(); }
@@ -880,13 +949,15 @@ export component MainWindow inherits Window {
         width: 100%; height: 100%;
         TopBar { narrow: root.narrow; }
         if App.demo: DemoBar { narrow: root.narrow; }
+        if App.no-dll && App.page != 4: NoDllBar { }
         for a in App.alerts: AlertBar { text: a; }
         Rectangle {
             vertical-stretch: 1;
             min-height: 0px;
             if App.page == 1: SettingsPage { narrow: root.narrow; width: 100%; height: 100%; }
             if App.page == 2: AboutPage { width: 100%; height: 100%; }
-            if App.page == 0 && App.conn == 0: StartPage { narrow: root.narrow; width: 100%; height: 100%; }
+            if App.page == 4: ConnectPage { width: 100%; height: 100%; }
+            if App.page == 3 || (App.page == 0 && App.conn == 0): StartPage { narrow: root.narrow; width: 100%; height: 100%; }
             if App.page == 0 && App.conn != 0 && root.narrow: Narrow { width: 100%; height: 100%; room: parent.height; }
             if App.page == 0 && App.conn != 0 && !root.narrow: HorizontalLayout {
                 width: 100%; height: 100%;
@@ -899,7 +970,7 @@ export component MainWindow inherits Window {
                         Strips { width: T.f(300); }
                         Centre { horizontal-stretch: 1; min-width: 0px; }
                     }
-                    Bottom { height: max(T.f(236), min(T.f(330), root.height * 0.37)); }
+                    Bottom { height: max(T.f(254), min(T.f(340), root.height * 0.37)); }
                 }
                 Radio { width: T.f(280); }
             }

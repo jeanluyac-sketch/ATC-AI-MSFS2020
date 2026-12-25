@@ -9,7 +9,7 @@ use slint::{ComponentHandle, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 
 use crate::generated::{App, MainWindow};
-use crate::{COMPACT, FULL};
+use crate::{COMPACT, COMPACT_LAYOUT, FULL};
 
 /// Ticks of 100 ms without moving before the new place is saved.
 const SETTLED: u32 = 20;
@@ -54,6 +54,7 @@ impl Placer {
                         | WindowEvent::Occluded(_)
                         | WindowEvent::ScaleFactorChanged { .. }
                 ) {
+                    crate::fit_text(&window, &settings.borrow());
                     repaint(&window);
                 }
             }
@@ -71,16 +72,6 @@ impl Placer {
         self.apply(window, settings);
     }
 
-    /// The window was dragged too small to be worth going back to.
-    pub fn forget_size(&self) {
-        let full = |p: WindowPlace| WindowPlace {
-            width: FULL.width as u32,
-            height: FULL.height as u32,
-            ..p
-        };
-        self.normal.set(self.normal.get().map(full));
-    }
-
     /// Sizes the window for the compact or the full layout.
     pub fn apply(&self, window: &MainWindow, settings: &Settings) {
         let w = window.window();
@@ -88,6 +79,16 @@ impl Placer {
         let scale = w.scale_factor();
         let physical = |s: LogicalSize| s.to_physical(scale);
         let old = self.normal.get();
+        // Expanding must always leave the compact layout, whatever was the last size.
+        let old = old.filter(|p| {
+            settings.compact
+                || crate::layout(
+                    (p.width as f32 / scale, p.height as f32 / scale),
+                    1.0,
+                    scale,
+                )
+                .0 != COMPACT_LAYOUT
+        });
         let mut size = old.map_or(physical(FULL), |p| PhysicalSize::new(p.width, p.height));
         if settings.compact {
             let s = settings.ui_scale;

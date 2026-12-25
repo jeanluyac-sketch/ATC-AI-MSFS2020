@@ -3,7 +3,7 @@
 //! `--live` changes the model 10 times a second, with 200 lines of conversation.
 //!
 //! `cargo run -p atc-ui --example preview -- [scene] [--page N] [--size WxH] [--scale S] [--shot file.png] [--place X,Y,W,H] [--live]`
-//! Scenes: idle, taxi, flight, stopped, compact, novoice, proposal. Pages: 0 flight, 1 settings, 2 about.
+//! Scenes: idle, taxi, flight, stopped, compact, novoice, proposal, squawk, nodll, end. Pages: 0 flight, 1 settings, 2 about.
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -33,6 +33,20 @@ fn main() -> Result<(), String> {
             ..idle()
         },
         "proposal" => proposal(),
+        "nodll" => UiModel {
+            alerts: vec!["Falta a SimConnect.dll, a peça da Microsoft.".into()],
+            ..idle()
+        },
+        "end" => end(),
+        "squawk" => UiModel {
+            proposals: vec![Proposal {
+                id: 9,
+                cmd: SimCommand::SetSquawk { code: 5767 },
+                text: "Transponder 5767?".into(),
+                expires: 99999.0,
+            }],
+            ..taxi()
+        },
         "stopped" => UiModel {
             stopped: true,
             ..taxi()
@@ -43,7 +57,7 @@ fn main() -> Result<(), String> {
     model.strips.reverse();
     let model = Arc::new(model);
     let settings = Settings {
-        compact: scene == "compact",
+        compact: scene == "compact" || args.iter().any(|a| a == "--compact"),
         ui_scale: option("--scale")
             .and_then(|s| s.parse().ok())
             .unwrap_or(1.0),
@@ -561,6 +575,25 @@ fn flight() -> UiModel {
         pm_level: 2,
         ..taxi()
     }
+}
+
+/// Parked after the whole flight.
+fn end() -> UiModel {
+    let mut m = taxi();
+    m.phase = Phase::Parked;
+    m.cues.clear();
+    m.strips.iter_mut().for_each(|s| s.state = StripState::Done);
+    m.strips.push(Strip {
+        station: "Boreal Tower".into(),
+        title: "Pouso".into(),
+        items: vec![StripItem {
+            label: "Vento".into(),
+            value: "160/7".into(),
+            check: ItemCheck::Info,
+        }],
+        state: StripState::Done,
+    });
+    m
 }
 
 fn proposal() -> UiModel {

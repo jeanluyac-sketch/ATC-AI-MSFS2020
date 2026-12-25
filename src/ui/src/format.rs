@@ -120,6 +120,22 @@ pub fn role(r: Role) -> &'static str {
     }
 }
 
+/// The role for who does not know the letters.
+pub fn role_name(short: &str) -> &'static str {
+    match short {
+        "CLR" => "Autorização",
+        "APN" => "Pátio",
+        "GND" => "Solo",
+        "TWR" => "Torre",
+        "DEP" => "Saída",
+        "APP" => "Aproximação",
+        "CTR" => "Centro",
+        "FSS" => "Informação",
+        "TFC" => "Tráfego",
+        _ => "Controle",
+    }
+}
+
 /// Role read from a station name, for strips of stations no longer in the model.
 pub fn role_from_name(name: &str) -> &'static str {
     let name = name.to_lowercase();

@@ -73,6 +73,11 @@ impl View {
         }
     }
 
+    pub fn shows(&self, p: Xy) -> bool {
+        let (x, y) = self.px(p);
+        (0.0..=self.size.0).contains(&x) && (0.0..=self.size.1).contains(&y)
+    }
+
     pub fn px(&self, p: Xy) -> P {
         (
             self.size.0 / 2.0 + (p.x - self.centre.0) * self.px_per_m,
