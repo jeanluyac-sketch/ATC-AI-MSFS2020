@@ -310,13 +310,25 @@ pub fn pilot_readback(action: &Action, ctx: &RenderCtx) -> Rendered {
             let f = num::frequency(*freq, ctx.profile);
             p.say("{} {}", &[&name, &f]);
         }
-        Action::ExpectApproach { name, runway } => {
+        Action::ExpectApproach {
+            name,
+            runway,
+            altimeter,
+        } => {
+            if let Some(a) = altimeter {
+                p.item(&Item::Altimeter(*a));
+            }
             let name = p.name(&approach_name(name, runway));
-            p.tr(
-                "expecting {} approach",
-                "esperando aproximação {}",
-                &[&name],
-            );
+            let r = p.runway_or_point(runway);
+            if name.s.is_empty() {
+                p.tr("expect approach {}", "ciente aproximação {}", &[&r]);
+            } else {
+                p.tr(
+                    "expect {} approach {}",
+                    "ciente aproximação {} {}",
+                    &[&name, &r],
+                );
+            }
         }
         Action::HoldPosition => p.tr("holding position", "mantendo posição", &[]),
         Action::ContinueApproach { .. } => {

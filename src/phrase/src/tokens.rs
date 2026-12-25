@@ -204,6 +204,19 @@ fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
                 out.push(t.clone());
                 t.raw = "via".into();
             }
+            // "pista um cinco" comes back as "pistam cinco" and "proa um" as "prom" or "pro um".
+            // Measured with ten voices: never when no "um" was said.
+            (Lang::Pt, "pistam" | "pistom" | "pistum") if digit(next) => {
+                rename("pista");
+                out.push(t.clone());
+                t.raw = "um".into();
+            }
+            (Lang::Pt, "prom" | "proum") if digit(next) => {
+                rename("proa");
+                out.push(t.clone());
+                t.raw = "um".into();
+            }
+            (Lang::Pt, "pro") if digit(next) => rename("proa"),
             (Lang::Pt, "sione") if digit(next) => rename("acione"),
             (Lang::Pt, "vista") if digit(next) => rename("pista"),
             (Lang::Pt, "umo") if digit(next) || digit(out.last()) || value_word(out.last()) => {
@@ -449,16 +462,31 @@ fn misspelt_letters(tokens: Vec<Token>, lang: Lang, names: &[String]) -> Vec<Tok
             from += 1;
             continue;
         }
-        let to = (from..tokens.len())
-            .find(|i| !unit(*i))
-            .unwrap_or(tokens.len());
+        // One word not understood may stand inside: "zulu zulu deu micke oscar".
+        let bridge = |i: usize| {
+            matches!(
+                tokens[i].kind,
+                Kind::Unknown | Kind::Word("") | Kind::Piece(Elem::Garbled)
+            ) && i + 1 < tokens.len()
+                && !digit(&tokens[i - 1])
+                && unit(i + 1)
+        };
+        let mut bridged = false;
+        let mut to = from + 1;
+        while to < tokens.len() && (unit(to) || !bridged && bridge(to)) {
+            bridged |= !unit(to);
+            to += 1;
+        }
         let slot = from > 0
             && ["via", "taxi", "info", "parking"]
                 .iter()
                 .any(|c| tokens[from - 1].is(c));
         // At least two letters must have been written well.
         let sure = (from..to)
-            .filter(|i| matches!(tokens[*i].kind, Kind::Letter(_)))
+            .filter(|i| {
+                matches!(tokens[*i].kind, Kind::Letter(_))
+                    || letters[*i].is_some() && sounds_like_letter(&tokens[*i].raw).is_some()
+            })
             .count();
         let glued = (from..to)
             .filter(|i| letters[*i].as_ref().is_some_and(|l| l.len() > 1))
@@ -468,7 +496,8 @@ fn misspelt_letters(tokens: Vec<Token>, lang: Lang, names: &[String]) -> Vec<Tok
             let whole = letters[i]
                 .as_ref()
                 .is_none_or(|l| !l.contains(&Kind::Unknown));
-            accept[i] = callsign || slot && whole;
+            // What comes after the bridge is no longer "via alfa".
+            accept[i] = callsign || slot && whole && !bridged;
         }
         from = to;
     }
@@ -565,6 +594,8 @@ fn nearly_own(tokens: &[Token], units: &[String], cs: &Callsign, lang: Lang) -> 
     }
     let unclear = |t: &Token| match t.kind {
         Kind::Unknown | Kind::Piece(Elem::Garbled) => t.raw.len() > 1,
+        // "zulu zulu da mike oscar"
+        Kind::Word("") => full.bytes().all(|b| b.is_ascii_alphabetic()),
         Kind::Word(_) => concept(&t.raw, lang).is_none(),
         _ => false,
     };

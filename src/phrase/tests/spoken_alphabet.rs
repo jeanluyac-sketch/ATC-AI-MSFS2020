@@ -37,6 +37,11 @@ fn misspelt_letters_still_give_the_own_call_sign() {
         "zulo, zuluzo delda mayk Oscar",
         "zuzulo delta Micke Oscar",
         "zululo delta Makoscar",
+        "zullo, zullo Dlta Makoskar",
+        "zulo, zulo, deu Micke Oscar",
+        "zulo, zulu, da Micke Oscar",
+        "zulo zulo delta Michael Oscar",
+        "zulo, zulu, delta makscar",
         // One position not understood, or lost.
         "zulu zulu delta blergh oscar",
         "zulu zulu delta oscar",
@@ -192,4 +197,24 @@ fn a_mangled_departure_name_does_not_spoil_the_clearance() {
         let got = check_readback(&want, &p);
         assert_eq!(got == Readback::Complete, complete, "{text}\n{p:?}");
     }
+}
+
+/// "um" after "pista" and "proa" is fused by the recogniser. Ten voices saying "pista cinco",
+/// "pista zero cinco" and "proa cinco zero" never gave these words.
+#[test]
+fn a_one_fused_with_the_word_before_it_is_still_said() {
+    let item = |text: &str| parse(text, Lang::Pt, &ctx("ZZ-DMO")).items;
+    for text in ["Pistam cinco", "Pistom cinco", "Pista um cinco"] {
+        assert_eq!(item(text), [Item::Runway("15".into())], "{text}");
+    }
+    for text in [
+        "Prom cinco, zero",
+        "Pro um cinco, zero",
+        "Proa um cinco zero",
+    ] {
+        assert_eq!(item(text), [Item::Heading(150)], "{text}");
+    }
+    assert_eq!(item("Pista cinco"), [Item::Runway("05".into())]);
+    assert_eq!(item("Pista zero cinco"), [Item::Runway("05".into())]);
+    assert_eq!(item("Pro cinco zero"), [Item::Heading(50)]);
 }

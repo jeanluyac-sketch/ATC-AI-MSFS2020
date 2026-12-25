@@ -129,6 +129,7 @@ fn actions() -> Vec<Action> {
             A::ExpectApproach {
                 name: format!("ILS {r}"),
                 runway: runway.clone(),
+                altimeter: qnh(998, 2947),
             },
             A::WindAndRunway {
                 runway: Some(runway.clone()),
@@ -416,7 +417,7 @@ fn any_changed_number_is_never_complete() {
                 }
                 _ => {}
             }
-            let want = a.readback();
+            let want = judged(&a);
             if want.is_empty() {
                 continue;
             }
@@ -697,12 +698,12 @@ fn exact_wording() {
     let expect = Action::ExpectApproach {
         name: "ILS 04".into(),
         runway: "04".into(),
+        altimeter: Some(Altimeter {
+            hpa: 1013,
+            inhg_x100: 2992,
+        }),
     };
-    let qnh = Altimeter {
-        hpa: 1013,
-        inhg_x100: 2992,
-    };
-    let said = |p| render_with_altimeter(&expect, qnh, &ctx(&cs, &st, p, 0)).written;
+    let said = |p| render(&expect, &ctx(&cs, &st, p, 0)).written;
     assert_eq!(
         said(Profile::IcaoEn),
         "N123AB, expect ILS approach runway 04, QNH 1013"
@@ -710,6 +711,15 @@ fn exact_wording() {
     assert_eq!(
         said(Profile::DeceaPt),
         "N123AB, espere aproximação ILS pista 04, ajuste 1013"
+    );
+    let back = |p| pilot_readback(&expect, &ctx(&cs, &st, p, 0)).written;
+    assert_eq!(
+        back(Profile::IcaoEn),
+        "QNH 1013, expect ILS approach runway 04, N123AB"
+    );
+    assert_eq!(
+        back(Profile::DeceaPt),
+        "Ajuste 1013, ciente aproximação ILS pista 04, N123AB"
     );
     let stop = render_notice(
         Notice::CancelTakeoff,
@@ -720,6 +730,15 @@ fn exact_wording() {
         stop.written,
         "N123AB, hold position, cancel takeoff, I say again, cancel takeoff, traffic on the runway"
     );
+}
+
+/// What the engine compares: the runway of an expected approach is not owed, but has to be right.
+fn judged(a: &Action) -> Vec<Item> {
+    let mut want = a.readback();
+    if let Action::ExpectApproach { runway, .. } = a {
+        want.push(Item::Runway(runway.clone()));
+    }
+    want
 }
 
 fn items(text: &str, lang: Lang) -> Vec<Item> {
@@ -1403,7 +1422,7 @@ fn a_stray_word_is_never_complete() {
             Lang::Pt => ["sete", "direita", "golf", "ou 31", "errado"],
         };
         for a in actions() {
-            let want = a.readback();
+            let want = judged(&a);
             // Taxiways and procedure names are not checked, so a stray word may hide there.
             let free = matches!(
                 a,
@@ -1418,9 +1437,11 @@ fn a_stray_word_is_never_complete() {
                 for stray in strays {
                     // The next station is not checked. "golf RNAV zulu" and "right heading 270" are all said.
                     let named = stray == "golf"
-                        && (matches!(a, Action::ClearApproach { .. })
-                            || at <= 2
-                                && matches!(a, Action::Handoff { .. } | Action::RedirectTo { .. }));
+                        && (matches!(
+                            a,
+                            Action::ClearApproach { .. } | Action::ExpectApproach { .. }
+                        ) || at <= 2
+                            && matches!(a, Action::Handoff { .. } | Action::RedirectTo { .. }));
                     let turn = stray == strays[1] && matches!(a, Action::Heading { .. });
                     if named || turn {
                         continue;

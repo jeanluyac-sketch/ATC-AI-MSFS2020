@@ -62,6 +62,18 @@ pub fn letter_of(raw: &str) -> Option<char> {
         .map(|(_, c)| *c)
 }
 
+/// Heard from real synthesised and recognised calls; believed only where a letter is expected.
+const HEARD_AS_LETTERS: &[(&str, char)] = &[
+    ("dlta", 'd'),
+    ("mak", 'm'),
+    ("michael", 'm'),
+    ("mickael", 'm'),
+    ("acar", 'o'),
+    ("ascar", 'o'),
+    ("ocar", 'o'),
+    ("scar", 'o'),
+];
+
 /// How a word sounds, roughly, so that "maick", "mayk" and "maique" are one.
 fn sound(raw: &str) -> String {
     let mut s = raw.replace('-', "");
@@ -98,6 +110,7 @@ fn letter_sounds() -> &'static [(String, char)] {
         let words = table(PHONETIC_EN).chain(table(PHONETIC_PT));
         words
             .chain(PHONETIC_VARIANTS.iter().copied())
+            .chain(HEARD_AS_LETTERS.iter().copied())
             .map(|(w, c)| (sound(&fold(w)), c))
             .collect()
     });

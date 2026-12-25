@@ -3,8 +3,8 @@
 //! FAA-EN and DECEA-PT wording has not been checked against the editions in force (V05-04).
 
 use atc_contracts::atc::{
-    Action, Altimeter, AtisInfo, Callsign, ClearanceVerb, Grounding, Item, Lang, Profile, Rendered,
-    Role, Side, Station, UnableReason,
+    Action, AtisInfo, Callsign, ClearanceVerb, Grounding, Item, Lang, Profile, Rendered, Role,
+    Side, Station, UnableReason,
 };
 
 use crate::numbers::{self as num, Say, digits};
@@ -449,15 +449,6 @@ pub fn render_notice(notice: Notice, reason: Option<&str>, ctx: &RenderCtx) -> R
     p.finish()
 }
 
-/// `action` with the altimeter setting after it, for one that has no field for it.
-pub fn render_with_altimeter(action: &Action, altimeter: Altimeter, ctx: &RenderCtx) -> Rendered {
-    let mut p = Phrase::new(ctx);
-    opening(&mut p, action);
-    content(&mut p, action);
-    p.item(&Item::Altimeter(altimeter));
-    p.finish()
-}
-
 fn content(p: &mut Phrase, action: &Action) {
     let profile = p.ctx.profile;
     let lang = p.lang;
@@ -677,7 +668,11 @@ fn content(p: &mut Phrase, action: &Action) {
                 p.tr("runway in use {}", "pista em uso {}", &[&r]);
             }
         }
-        Action::ExpectApproach { name, runway } => {
+        Action::ExpectApproach {
+            name,
+            runway,
+            altimeter,
+        } => {
             let name = p.name(&approach_name(name, runway));
             let r = p.runway_or_point(runway);
             if name.s.is_empty() {
@@ -688,6 +683,9 @@ fn content(p: &mut Phrase, action: &Action) {
                     "espere aproximação {} {}",
                     &[&name, &r],
                 );
+            }
+            if let Some(a) = altimeter {
+                p.item(&Item::Altimeter(*a));
             }
         }
         Action::Handoff { name, role, freq } => {

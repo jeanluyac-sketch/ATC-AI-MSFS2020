@@ -18,7 +18,7 @@ pub use intercom::{PmOrder, hints, parse_intercom};
 pub use parse::{CallsignMatch, Intent, ParseCtx, Parsed, parse};
 pub use pilot::{PilotRequest, pilot_readback, pilot_request};
 pub use readback::{Readback, check_readback};
-pub use render::{Notice, RenderCtx, render, render_notice, render_with_altimeter};
+pub use render::{Notice, RenderCtx, render, render_notice};
 pub use station::station_name;
 pub use validate::{Reject, validate};
 
