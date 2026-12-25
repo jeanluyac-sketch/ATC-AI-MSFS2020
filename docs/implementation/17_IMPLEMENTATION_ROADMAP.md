@@ -2,7 +2,7 @@
 
 ## 1. Cabeçalho
 
-- **Estado:** v1 (Fase 0, 2026-12-10), escrito pelo arquiteto-chefe.
+- **Estado:** v1 (Fase 0, 2026-12-10), escrito pelo arquiteto-chefe; a cobertura da v0.1 está na seção 4A (2026-12-25).
 - **Base:** master prompt §19.4 (fases e gates de referência) e §19.5; documentos 01 a 16; ADR-0001 a ADR-0019; protocolos manuais P1–P9 do doc 16 §7; riscos e perguntas de `docs/RISKS_AND_OPEN_QUESTIONS.md`.
 - **Regra geral:** cada fase entrega um **incremento compilável, testável e utilizável**; requisitos de fases futuras ficam neste roteiro, não no código (CLAUDE.md). Uma fase só começa quando o gate da anterior foi cumprido e registrado em `docs/STATUS.md`.
 
@@ -110,6 +110,24 @@ Formato por fase (master prompt §19.4): objetivos, pré-requisitos, módulos, f
 - **Objetivos.** Desempenho (A/B no simulador), vozes e filtros, diagnósticos, empacotamento e instalação, soak, documentação de uso; fechar os limiares "a definir".
 - **Aceitação.** Doc 16 §5.8 com limiares fixados; P9.
 - **Gate.** P9 completo; versão 1 utilizável pelo proprietário.
+
+## 4A. O que a v0.1 já cobre (2026-12-25)
+
+A v0.1 atravessa as Fases 1 a 7 no mínimo para um voo completo (ADR-0023). **Nenhum gate foi cumprido**: todos os protocolos P1 a P9 pedem o simulador real. Onde a seção 4 fala em C#/.NET, WPF, SQLite, Whisper ou Piper, valem os ADR-0020 a 0024. O detalhe por requisito está em [`../REQUIREMENTS_TRACEABILITY.md`](../REQUIREMENTS_TRACEABILITY.md).
+
+| Fase | Já existe na v0.1 | Fica para depois |
+|---|---|---|
+| 1 Integração básica | ligação SimConnect, leitura do avião e dos rádios, reconexão, permissões, PARAR, janela, diagnóstico `--msfs-report` | **teste no simulador real (P1)**; TAS, trem, flaps e atitude; CI |
+| 2 Extração | leitura de cada aeroporto sob demanda, calibração, grafo de táxi, relatório de qualidade, gravação em JSON | base mundial, pacotes e addons, aviso de dados desatualizados, tela de dados; reavaliar SQLite; Q-14 e Q-15 |
+| 3 ATC básico | Ground, Tower, ATIS, resolução de estação, cotejamento, três fraseologias, validador, voz local, efeitos de rádio, IA opcional | conferir FAA e DECEA; voz humana; chamada real à IA; medir a demora |
+| 4 Táxi inteligente | rota, monitor, desvio, entrada indevida, pista em uso, estacionamento e pushback | táxi progressivo passo a passo; largura das vias; limiares calibrados no real |
+| 5 Ciclo completo | Clearance, Departure, Center, Approach, transferências, arremetida, emergência, perda de contato | STAR, velocidade e vetores em rota; esperas; sub-posições de Approach; retomar a sessão ao reabrir; voo longo de 2 h |
+| 6 Banco completo e cartas | nomes de SID e aproximações dos dados | trajetória dos procedimentos, auxílios e aerovias; cartas |
+| 7 Copiloto | níveis 0 a 2, avisos, chamadas, cotejamento, propostas com confirmação | checklists, briefing, configuração do avião, nível 3 |
+| 8 Tráfego | leitura do tráfego do simulador; pista ocupada e aviso de tráfego | tráfego externo, injeção, sequenciamento e separação |
+| 9 Refinamento | empacotamento em zip; primeira medição da voz | medir o app completo; escolha de vozes; outros provedores de IA; assinatura digital |
+
+**Ordem recomendada a partir daqui:** (1) protocolo P1 no simulador real; (2) correções que ele revelar; (3) o que falta das Fases 3 a 5; (4) as demais, com aprovação do proprietário.
 
 ## 5. Dependências entre fases
 
