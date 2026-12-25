@@ -2,7 +2,30 @@
 
 Mudanças relevantes do projeto, da mais recente para a mais antiga. Datas em AAAA-MM-DD.
 
-## [Não lançado]
+## [0.1.0] — ainda não lançada
+
+Primeira versão que funciona: um voo inteiro, de portão a portão, na demonstração. **Nunca testada com o MSFS 2020 real.**
+
+### Adicionado
+
+- Controladores de ATIS, Clearance, Ground, Tower, Departure, Center e Approach, com transferência por frequência, conferência do cotejamento e proteção da pista ocupada.
+- Fraseologia OACI e FAA em inglês e DECEA em português; as duas últimas ainda sem conferência com os manuais.
+- Mapa do aeroporto, rotas de táxi só com vias existentes nos dados, avisos de desvio e de entrada indevida na pista.
+- Copiloto em níveis de 0 a 3 (o 3 funciona como o 2 com o MSFS) e botão PARAR.
+- Voz local em inglês e português, num programa separado que fecha sozinho quando não é usado; download conferido por SHA-256.
+- Botões de falar no teclado ou no joystick, e som de rádio ajustável.
+- Janela com fichas, mapa, rádios, frases sugeridas e modo compacto.
+- Simulador de demonstração com aeroportos fictícios; `--demo`, `--headless-demo` e `--memory`.
+- Ligação com o MSFS 2020 por SimConnect, testada só com uma DLL falsa, e o diagnóstico `--msfs-report`.
+- IA opcional (Claude, com a chave do usuário), desligada por padrão e ainda sem chamada real.
+- `tools/package.ps1`: gera o zip de distribuição e recusa caminhos pessoais.
+- Guia de compilação (`docs/COMPILAR.md`), avisos de terceiros completos e cobertura dos 577 requisitos.
+
+### Alterado
+
+- Plataforma: Rust em vez de C#/.NET (ADR-0020). Voz, gravação de dados e janela redefinidas (ADR-0021, 0022 e 0024). Entrega em fatia vertical (ADR-0023).
+
+## Antes do código
 
 ### Adicionado — 2026-12-09 a 2026-12-10 — Fase 0 concluída em documentação
 
