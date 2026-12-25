@@ -180,10 +180,30 @@ fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
             )
         })
     };
+    // Colloquial "pro" is "para o": "suba pro dois sete zero" must not become a heading.
+    let not_a_heading = tokens.iter().any(|t| {
+        matches!(
+            concept(&t.raw, lang),
+            Some("climb" | "descend" | "maintain" | "speed" | "level" | "feet" | "knots")
+        ) || ["aceler", "mant", "reduz", "sub", "desc"]
+            .iter()
+            .any(|v| t.raw.starts_with(v))
+    });
     let mut out: Vec<Token> = Vec::with_capacity(tokens.len() + 1);
     let mut i = 0;
     while i < tokens.len() {
         let mut t = tokens[i].clone();
+        // A heading is said first, after the turn or after the call sign.
+        let opens = t.brk
+            || out.last().is_none_or(|p: &Token| {
+                letter_of(&p.raw).is_some()
+                    || matches!(concept(&p.raw, lang), Some("left" | "right" | "turn"))
+            });
+        let pro = if opens && !not_a_heading {
+            "proa"
+        } else {
+            "para"
+        };
         let next = tokens.get(i + 1);
         let mut skip = 1;
         let mut rename = |to: &str| {
@@ -191,12 +211,7 @@ fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
             t.kind = Kind::Unknown;
         };
         match (lang, tokens[i].raw.as_str()) {
-            (Lang::En, "clear")
-                if next.is_some_and(|t| matches!(t.raw.as_str(), "to" | "for"))
-                    && tokens
-                        .get(i + 2)
-                        .is_some_and(|t| matches!(t.raw.as_str(), "land" | "takeoff" | "take")) =>
-            {
+            (Lang::En, "clear") if next.is_some_and(|t| matches!(t.raw.as_str(), "to" | "for")) => {
                 rename("cleared");
             }
             (Lang::Pt, "tacivia" | "tacivi" | "taxivia") => {
@@ -212,19 +227,29 @@ fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
                 t.raw = "um".into();
             }
             (Lang::Pt, "prom" | "proum") if digit(next) => {
-                rename("proa");
+                rename(pro);
                 out.push(t.clone());
                 t.raw = "um".into();
             }
-            (Lang::Pt, "pro") if digit(next) => rename("proa"),
+            (Lang::Pt, "pro") if digit(next) => rename(pro),
             (Lang::Pt, "sione") if digit(next) => rename("acione"),
-            (Lang::Pt, "vista") if digit(next) => rename("pista"),
+            (Lang::Pt, "vista")
+                if digit(next)
+                    && !out
+                        .last()
+                        .is_some_and(|p| matches!(p.raw.as_str(), "a" | "em" | "com")) =>
+            {
+                rename("pista");
+            }
             (Lang::Pt, "umo") if digit(next) || digit(out.last()) || value_word(out.last()) => {
                 rename("um");
             }
             (Lang::Pt, "o" | "ou")
                 if next.is_some_and(|t| matches!(t.raw.as_str(), "no" | "uno"))
-                    && (digit(out.last()) || value_word(out.last())) =>
+                    // "dois ou uno" may be two answers.
+                    && (value_word(out.last())
+                        || digit(out.last())
+                            && (tokens[i].raw == "o" || next.is_some_and(|t| t.raw == "no"))) =>
             {
                 rename("um");
                 skip = 2;
@@ -241,7 +266,7 @@ fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
                         )
                     }) =>
             {
-                // "zero nine or left" is "zero niner left"; so is "zero or left".
+                // "zero nine or left" is "zero niner left". In "two or left" a digit may be lost.
                 let nine = out
                     .last()
                     .is_some_and(|t| t.raw.ends_with('9') || t.raw.starts_with("nine"));
@@ -249,7 +274,8 @@ fn misheard(tokens: Vec<Token>, lang: Lang) -> Vec<Token> {
                     i += 1;
                     continue;
                 }
-                rename("niner");
+                rename("or");
+                t.kind = Kind::Piece(Elem::Garbled);
             }
             _ => {}
         }
@@ -1125,6 +1151,18 @@ fn merge(tokens: Vec<Token>, lang: Lang, tolerant: bool) -> Vec<Token> {
                             Elem::Point
                         }
                         "and" | "e" if joins(last, e) => Elem::And,
+                        // "um sete e meia zero" is 1760; "sete e meia" alone is a time.
+                        "e" if matches!(last, Elem::Digit(_))
+                            && tokens[j + 1].raw == "meia"
+                            && (run.len() >= 2
+                                || matches!(
+                                    tokens.get(j + 2).map(|t| &t.kind),
+                                    Some(Kind::Piece(Elem::Digit(_)))
+                                )) =>
+                        {
+                            j += 1;
+                            continue;
+                        }
                         _ => break,
                     };
                     (Some(joiner), e)

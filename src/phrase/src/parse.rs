@@ -2,6 +2,7 @@
 
 use atc_contracts::atc::{Callsign, Item, Lang};
 
+use crate::motion::{Motion, motions};
 use crate::scan::Scan;
 use crate::tokens::{Kind, Lexed, Token, lex};
 
@@ -81,6 +82,7 @@ pub struct Parsed {
     pub normalized: String,
     /// Something said is a question, a request or unexplained: never a complete readback.
     pub(crate) doubt: bool,
+    pub(crate) motions: Vec<Motion>,
 }
 
 pub fn parse(text: &str, lang: Lang, ctx: &ParseCtx) -> Parsed {
@@ -94,6 +96,7 @@ pub fn parse(text: &str, lang: Lang, ctx: &ParseCtx) -> Parsed {
             confidence: 0.0,
             normalized: String::new(),
             doubt: true,
+            motions: Vec::new(),
         };
     }
     let lexed = lex(text, lang, ctx, true);
@@ -130,6 +133,7 @@ pub fn parse(text: &str, lang: Lang, ctx: &ParseCtx) -> Parsed {
             || ["request", "ready", "cancel"]
                 .iter()
                 .any(|c| tokens.iter().any(|t| t.is(c))),
+        motions: motions(tokens, &scan.named, lang),
         info_letter: scan.info,
         items: lexed.scan.items,
         callsign: lexed.callsign,
@@ -274,7 +278,14 @@ fn intent(lexed: &Lexed, asking: bool) -> Intent {
         }
         return Unknown;
     }
-    if has("vacated") || has("clear") && has("runway") {
+    // "clear of runway 27", "clear of the active", "runway 27 clear"; "clear to" is a clearance.
+    let clear = t.iter().enumerate().any(|(i, tok)| {
+        let next = t.get(i + 1);
+        tok.is("clear")
+            && (next.is_some_and(|n| n.raw == "of")
+                || has("runway") && next.is_none_or(|n| n.brk || n.kind == Kind::Gap))
+    });
+    if (has("vacated") || clear) && !has("cleared") {
         return ReportRunwayVacated;
     }
     if has("goingaround") {

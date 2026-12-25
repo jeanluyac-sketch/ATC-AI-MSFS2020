@@ -4,6 +4,7 @@ use std::mem::discriminant;
 
 use atc_contracts::atc::Item;
 
+use crate::motion::beyond;
 use crate::numbers::runway_parts;
 use crate::parse::{Intent, Parsed};
 use crate::tokens::name_key;
@@ -48,7 +49,8 @@ pub fn check_readback(expected: &[Item], heard: &Parsed) -> Readback {
     }
     if !wrong.is_empty() {
         Readback::Wrong(wrong)
-    } else if heard.doubt {
+    } else if heard.doubt || beyond(expected, &heard.items, &heard.motions) {
+        // One more action, or one that has to come first, is not what was instructed.
         Readback::Missing(expected.to_vec())
     } else if !missing.is_empty() {
         Readback::Missing(missing)

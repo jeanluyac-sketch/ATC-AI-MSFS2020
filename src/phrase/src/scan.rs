@@ -75,6 +75,8 @@ pub struct Scan {
     pub doubts: usize,
     /// Second values of a kind already said.
     pub rivals: usize,
+    /// Tokens that belong to the clearance limit or to a procedure's name.
+    pub named: Vec<bool>,
 }
 
 fn slot_of(concept: &str, now: Slot, gap: usize) -> Option<Slot> {
@@ -136,6 +138,7 @@ pub fn scan(t: &[Token], ctx: &ParseCtx) -> Scan {
     };
     let limits = s.limits();
     s.procedures();
+    s.out.named = s.used.clone();
     let vias = s.values();
     s.out.items.extend(limits.into_iter().map(Item::Limit));
     if !vias.is_empty() {
@@ -311,6 +314,8 @@ impl Scanner<'_> {
                 }
             }
             Slot::Other => {}
+            // "à direita" while no taxiway is expected.
+            _ if self.t[i].raw == "a" && (self.is(i + 1, "left") || self.is(i + 1, "right")) => {}
             // "Lima Tower"
             _ if self.is(i + 1, "station") => {}
             _ => {

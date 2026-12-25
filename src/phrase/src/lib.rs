@@ -3,6 +3,7 @@
 //! FAA-EN and DECEA-PT wording has not been checked against the editions in force (V05-04).
 
 mod intercom;
+mod motion;
 mod numbers;
 mod parse;
 mod pilot;
